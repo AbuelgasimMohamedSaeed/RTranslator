@@ -29,6 +29,8 @@ android {
     ndkVersion "28.0.12674087"
     defaultConfig {
         applicationId "com.gasim.livetranslator"
+        // Only 64-bit ARM phones (Xiaomi 13, Huawei nova 14i): drops libraries for other chips and shrinks the APK
+        ndk { abiFilters 'arm64-v8a' }
         targetSdkVersion 36   //32
         compileSdk 36
         versionName "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")

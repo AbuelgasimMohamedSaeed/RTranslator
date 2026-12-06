@@ -148,6 +148,7 @@ public class LiveActivity extends AppCompatActivity {
     private View statusDot, originalBar;
     private RecyclerView linesView;
     private LinesAdapter adapter;
+    private UpdateChecker updater;
 
     private class Line {
         final String original;
@@ -211,11 +212,15 @@ public class LiveActivity extends AppCompatActivity {
         pauseButton.setOnClickListener(v -> togglePause());
         sessionsButton.setOnClickListener(v -> showSessions());
         originalBar.setOnClickListener(v -> toggleOriginal());
+
+        updater = new UpdateChecker(this);
+        if (savedInstanceState == null) updater.check(false);   // quietly look for a new version on GitHub
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        if (updater != null) updater.onResume();
         recognizer = global.getSpeechRecognizer();
         translator = global.getTranslator();
         if (recognizer == null || translator == null) {
@@ -707,11 +712,13 @@ public class LiveActivity extends AppCompatActivity {
         menu.add(0, 2, 1, "Saved sessions");
         menu.add(0, 3, 2, "Languages & models");
         menu.add(0, 4, 3, "Classic modes (conversation, walkie-talkie)");
+        menu.add(0, 5, 4, "Check for updates");
         popup.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
                 case 1: showTextSize(); break;
                 case 2: showSessions(); break;
                 case 3: openSettings(); break;
+                case 5: if (updater != null) updater.check(true); break;
                 case 4:
                     if (listening) stopListening();
                     startActivity(new Intent(this, VoiceTranslationActivity.class));

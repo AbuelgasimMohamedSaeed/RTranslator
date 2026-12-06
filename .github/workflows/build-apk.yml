@@ -69,4 +69,6 @@ jobs:
           body: |
             Download the APK below and install it on your phone.
             First launch: open it on Wi-Fi so it can download the AI models.
+
+            What's new: ${{ github.event.head_commit.message }}
           files: out/*.apk
