@@ -621,6 +621,12 @@ public class LiveActivity extends AppCompatActivity {
                                 .show();
                     }
                     line.translation = line.original;
+                    line.untranslated = true;
+                    if (!missingPack) {
+                        String why = errorNames(reasons);
+                        Log.e(TAG, "translation failed: " + why);
+                        setStatus("Translation failed (" + why + ") — showing original", 0xFFE0475B);
+                    }
                     finishLine(line);
                     translateNext();
                 });
@@ -1101,6 +1107,22 @@ public class LiveActivity extends AppCompatActivity {
         String lower = t.toLowerCase(Locale.ROOT);
         for (String j : JUNK) if (lower.contains(j)) return true;
         return false;
+    }
+
+    /** Turns error numbers into their names (e.g. ERROR_LANGUAGE_NOT_SUPPORTED) so a problem can be reported. */
+    static String errorNames(int[] reasons) {
+        StringBuilder sb = new StringBuilder();
+        for (int r : reasons) {
+            String name = String.valueOf(r);
+            for (java.lang.reflect.Field f : ErrorCodes.class.getFields()) {
+                try {
+                    if (f.getType() == int.class && f.getInt(null) == r) { name = f.getName(); break; }
+                } catch (Exception ignored) {}
+            }
+            if (sb.length() > 0) sb.append(", ");
+            sb.append(name);
+        }
+        return sb.toString();
     }
 
     private static CustomLocale find(ArrayList<CustomLocale> list, String code) {

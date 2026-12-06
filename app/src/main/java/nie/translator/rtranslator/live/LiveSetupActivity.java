@@ -162,12 +162,60 @@ public class LiveSetupActivity extends AppCompatActivity {
         }
         content.addView(speed);
 
+        // ---- Test ----
+        LinearLayout test = card();
+        test.addView(title("Test translation"));
+        test.addView(note("Translates a Malay sentence into Arabic right now, so you know it works before the khutbah or lecture."));
+        final TextView result = text("", 16, TEXT, false);
+        result.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
+        result.setPadding(0, 0, 0, dp(12));
+        test.addView(result);
+        test.addView(button("Test Malay → Arabic", false, v -> runTest(result)));
+        content.addView(test);
+
         // ---- 3. Advanced ----
         LinearLayout adv = card();
         adv.addView(title("Advanced settings"));
         adv.addView(note("Translation models, speech engine and other technical options. You don't need these for normal use."));
         adv.addView(button("Open advanced settings", false, v -> startActivity(new Intent(this, SettingsActivity.class))));
         content.addView(adv);
+    }
+
+    private void runTest(TextView result) {
+        CustomLocale ms = CustomLocale.getInstance("ms");
+        CustomLocale ar = CustomLocale.getInstance("ar");
+        ArrayList<CustomLocale> ready = global.getLanguages(Global.RTranslatorMode.WALKIE_TALKIE_MODE, true);
+        CustomLocale msReady = null, arReady = null;
+        for (CustomLocale l : ready) {
+            if (l.equalsLanguage(ms)) msReady = l;
+            if (l.equalsLanguage(ar)) arReady = l;
+        }
+        if (msReady == null || arReady == null) {
+            result.setTextColor(WARN);
+            result.setText("Can't test: " + (msReady == null ? "Malay " : "") + (arReady == null ? "Arabic " : "") + "pack not installed.");
+            return;
+        }
+        result.setTextColor(MUTED);
+        result.setText("Translating “Selamat pagi, apa khabar semua?” …");
+        final long start = System.currentTimeMillis();
+        global.getTranslator().translate("Selamat pagi, apa khabar semua?", msReady, arReady, 1, false, Global.RTranslatorMode.WALKIE_TALKIE_MODE, new Translator.TranslateListener() {
+            @Override
+            public void onTranslatedText(String textToTranslate, String translatedText, String[] synonyms, long resultID, boolean isFinal, ResultType resultType, CustomLocale inputLanguage, CustomLocale outputLanguage) {
+                if (!isFinal) return;
+                runOnUiThread(() -> {
+                    result.setTextColor(GOOD);
+                    result.setText("✓  " + translatedText + "\n(" + (System.currentTimeMillis() - start) + " ms)");
+                });
+            }
+
+            @Override
+            public void onFailure(int[] reasons, long value) {
+                runOnUiThread(() -> {
+                    result.setTextColor(WARN);
+                    result.setText("✗  Failed: " + LiveActivity.errorNames(reasons) + "\nSend me a screenshot of this.");
+                });
+            }
+        });
     }
 
     // ---- small UI helpers ----
