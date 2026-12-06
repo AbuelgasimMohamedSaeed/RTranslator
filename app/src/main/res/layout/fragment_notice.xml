@@ -97,7 +97,7 @@
                 android:layout_width="100dp"
                 android:layout_height="100dp"
                 android:layout_marginBottom="32dp"
-                android:src="@drawable/vertical_logo"
+                android:src="@drawable/app_icon_vector"
                 app:layout_constraintBottom_toTopOf="@+id/buttonConfirm"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
