@@ -167,6 +167,7 @@ public class LiveActivity extends AppCompatActivity {
     private final java.util.concurrent.ExecutorService speechWorker = java.util.concurrent.Executors.newSingleThreadExecutor();
     private final java.util.concurrent.ExecutorService translateWorker = java.util.concurrent.Executors.newSingleThreadExecutor();
     private boolean lastPieceOnline = false;
+    private boolean skipOnlineOffer = false;
 
     private class Line {
         final String original;
@@ -316,6 +317,13 @@ public class LiveActivity extends AppCompatActivity {
             return;
         }
         if (recognizer == null || translator == null) return;
+
+        // internet but no key yet: offer high accuracy before starting (once per Start, until a key is saved)
+        if (!skipOnlineOffer && OnlineEngine.getKey(this).isEmpty() && OnlineEngine.hasInternet(this)) {
+            showOnlineOffer();
+            return;
+        }
+        skipOnlineOffer = false;
 
         if (recorder == null) {
             recorder = new Recorder(global, false, voiceCallback, null, global.getVad());
@@ -497,6 +505,72 @@ public class LiveActivity extends AppCompatActivity {
         } else {
             recognizer.recognize(p.audio, 1, p.langs.get(0).getCode());
         }
+    }
+
+    /** Asks for the Groq key in one step: paste, it tests, switches online on, and starts listening. */
+    private void showOnlineOffer() {
+        final android.widget.EditText input = new android.widget.EditText(this);
+        input.setHint("gsk_…  paste your Groq key");
+        input.setSingleLine(true);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        final TextView status = new TextView(this);
+        status.setPadding(0, dp(8), 0, 0);
+        status.setTextColor(0xFF8A94A6);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(22), dp(4), dp(22), 0);
+        TextView info = new TextView(this);
+        info.setText("You're connected to the internet. Online mode is much more accurate: it understands Malay, English and Arabic by itself and translates with a large AI.\n\nWhenever there's no internet, the app switches to offline by itself.");
+        info.setLineSpacing(0, 1.2f);
+        info.setPadding(0, 0, 0, dp(12));
+        box.addView(info);
+        box.addView(input);
+        box.addView(status);
+
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Turn on high accuracy?")
+                .setView(box)
+                .setPositiveButton("Turn on", null)
+                .setNeutralButton("Paste", null)
+                .setNegativeButton("Offline this time", (d, w) -> {
+                    skipOnlineOffer = true;
+                    startListening();
+                })
+                .create();
+        dialog.setOnShowListener(d -> {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip().getItemCount() > 0) {
+                    CharSequence clip = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
+                    input.setText(clip == null ? "" : clip.toString().trim());
+                }
+            });
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                final String key = input.getText().toString().trim();
+                if (key.isEmpty()) {
+                    status.setText("Copy your key, then tap Paste.");
+                    return;
+                }
+                status.setText("Checking the key…");
+                new Thread(() -> {
+                    final String error = OnlineEngine.testKey(key);
+                    main.post(() -> {
+                        if (error == null) {
+                            OnlineEngine.setKey(this, key);
+                            OnlineEngine.setEnabled(this, true);
+                            dialog.dismiss();
+                            refreshTopBar();
+                            refreshSetupBanner();
+                            Toast.makeText(this, "Online mode is on", Toast.LENGTH_SHORT).show();
+                            startListening();
+                        } else {
+                            status.setText("✗ " + error);
+                        }
+                    });
+                }).start();
+            });
+        });
+        dialog.show();
     }
 
     /** Online mode: Whisper Large on Groq. Detects any language. Falls back to offline if it fails. */
