@@ -86,6 +86,10 @@ public class LiveActivity extends AppCompatActivity {
     private static final int REQUEST_MIC = 701;
 
     private static final int PRE_ROLL_MILLIS = 250;         // audio kept from just before speech starts
+    // Catch-up: if this many pieces are waiting for Whisper, or this many for the translator,
+    // the oldest ones are skipped so the subtitles jump back to what is being said now.
+    private static final int MAX_WAITING_FOR_WHISPER = 3;
+    private static final int MAX_WAITING_FOR_TRANSLATION = 3;
 
     private static final String[] JUNK = {   // things Whisper "hears" in silence or noise
             "terima kasih kerana menonton", "terima kasih telah menonton", "terima kasih kerana menonton",
@@ -126,7 +130,17 @@ public class LiveActivity extends AppCompatActivity {
     private CustomLocale target;
     private boolean listening = false;
     private boolean paused = false;
-    private final ArrayDeque<Long> pendingPieces = new ArrayDeque<>();   // capture time of pieces waiting for Whisper
+    // Pieces of speech waiting for Whisper. We send them one at a time so they always come back in order.
+    private static class Piece {
+        final float[] audio;
+        final long capturedAt;
+        final ArrayList<CustomLocale> langs;
+        Piece(float[] audio, long capturedAt, ArrayList<CustomLocale> langs) {
+            this.audio = audio; this.capturedAt = capturedAt; this.langs = langs;
+        }
+    }
+    private final ArrayDeque<Piece> waitingPieces = new ArrayDeque<>();
+    private Piece pieceInWhisper = null;
     private final ArrayDeque<Line> translationQueue = new ArrayDeque<>();
     private boolean translating = false;
     private final ArrayList<Line> lines = new ArrayList<>();
@@ -141,7 +155,7 @@ public class LiveActivity extends AppCompatActivity {
     private final SimpleDateFormat clock = new SimpleDateFormat("h:mm:ss a", Locale.US);
 
     // ---- views ----
-    private TextView modeButton, languageButton, menuButton, statusText, lagText, emptyHint;
+    private TextView modeButton, languageButton, menuButton, statusText, lagText, emptyHint, setupBanner;
     private TextView startButton, pauseButton, sessionsButton;
     private TextView originalPreview, originalArrow, originalFull;
     private NestedScrollView originalScroll;
@@ -157,6 +171,8 @@ public class LiveActivity extends AppCompatActivity {
         final int session;
         String translation;   // null = still translating
         boolean done;
+        boolean isMarker;
+        boolean untranslated;   // skipped by catch-up: shows the original text
 
         Line(String original, CustomLocale language, long capturedAt) {
             this.original = original;
@@ -183,6 +199,8 @@ public class LiveActivity extends AppCompatActivity {
         lagText = findViewById(R.id.live_lag_text);
         statusDot = findViewById(R.id.live_status_dot);
         emptyHint = findViewById(R.id.live_empty_hint);
+        setupBanner = findViewById(R.id.live_setup_banner);
+        setupBanner.setOnClickListener(v -> openSettings());
         startButton = findViewById(R.id.live_start_button);
         pauseButton = findViewById(R.id.live_pause_button);
         sessionsButton = findViewById(R.id.live_sessions_button);
@@ -229,6 +247,30 @@ public class LiveActivity extends AppCompatActivity {
             intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
             startActivity(intent);
             finish();
+            return;
+        }
+        refreshSetupBanner();
+    }
+
+    /** Warns (and links to the download page) when the translator can't handle the chosen languages yet. */
+    private void refreshSetupBanner() {
+        if (setupBanner == null || global == null) return;
+        if (!preset.translate || target == null) {
+            setupBanner.setVisibility(View.GONE);
+            return;
+        }
+        ArrayList<CustomLocale> ready = global.getLanguages(Global.RTranslatorMode.WALKIE_TALKIE_MODE, true);
+        ArrayList<String> missing = new ArrayList<>();
+        if (!CustomLocale.containsLanguage(ready, target)) missing.add(target.getDisplayLanguage());
+        for (CustomLocale l : expected) {
+            if (!l.equalsLanguage(target) && !CustomLocale.containsLanguage(ready, l)) missing.add(l.getDisplayLanguage());
+        }
+        if (missing.isEmpty()) {
+            setupBanner.setVisibility(View.GONE);
+        } else {
+            setupBanner.setText("⚠  Translation pack missing: " + android.text.TextUtils.join(", ", missing)
+                    + ".\nTap here, then Performance › download it. Until then you'll see the original text.");
+            setupBanner.setVisibility(View.VISIBLE);
         }
     }
 
@@ -285,7 +327,8 @@ public class LiveActivity extends AppCompatActivity {
         originalFull.setText("");
         originalPreview.setText("");
         lastOriginal = "";
-        pendingPieces.clear();
+        waitingPieces.clear();
+        pieceInWhisper = null;
         translationQueue.clear();   // an old translation still running finishes on its own and is ignored
         sessionNumber++;
         lagText.setText("");
@@ -313,7 +356,8 @@ public class LiveActivity extends AppCompatActivity {
             recognizer.removeCallback(singleListener);
             recognizer.removeMultiCallback(multiListener);
         }
-        pendingPieces.clear();
+        waitingPieces.clear();
+        pieceInWhisper = null;
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         startButton.setText("Start");
         startButton.setBackgroundResource(R.drawable.live_start_bg);
@@ -370,14 +414,12 @@ public class LiveActivity extends AppCompatActivity {
             final long capturedAt = System.currentTimeMillis();
             final ArrayList<CustomLocale> langs = new ArrayList<>(expected);
             main.post(() -> {
-                pendingPieces.addLast(capturedAt);
+                if (!listening || paused) return;
+                waitingPieces.addLast(new Piece(data, capturedAt, langs));
+                if (waitingPieces.size() > MAX_WAITING_FOR_WHISPER) skipAheadWhisper();
                 updateBacklog();
+                sendNextPiece();
             });
-            if (langs.size() >= 2) {
-                recognizer.recognize(data, 1, langs.get(0).getCode(), langs.get(1).getCode());
-            } else {
-                recognizer.recognize(data, 1, langs.get(0).getCode());
-            }
         }
     };
 
@@ -423,10 +465,50 @@ public class LiveActivity extends AppCompatActivity {
         }
     };
 
+    private void sendNextPiece() {
+        if (pieceInWhisper != null || waitingPieces.isEmpty() || recognizer == null) return;
+        final Piece p = waitingPieces.pollFirst();
+        pieceInWhisper = p;
+        // safety net: if Whisper never answers for this piece, don't let the whole session freeze
+        main.postDelayed(() -> {
+            if (pieceInWhisper == p) {
+                Log.e(TAG, "Whisper timed out on a piece, moving on");
+                takePending();
+            }
+        }, 30000);
+        if (p.langs.size() >= 2) {
+            recognizer.recognize(p.audio, 1, p.langs.get(0).getCode(), p.langs.get(1).getCode());
+        } else {
+            recognizer.recognize(p.audio, 1, p.langs.get(0).getCode());
+        }
+    }
+
+    /** Too far behind: drop the older waiting pieces and keep only the newest, so we jump back to "now". */
+    private void skipAheadWhisper() {
+        Piece newest = waitingPieces.pollLast();
+        waitingPieces.clear();
+        if (newest != null) waitingPieces.addLast(newest);
+        addSkipMarker();
+    }
+
+    private void addSkipMarker() {
+        Line marker = new Line("", null, System.currentTimeMillis());
+        marker.translation = "⋯ skipped ahead to keep up";
+        marker.done = true;
+        marker.isMarker = true;
+        lines.add(marker);
+        adapter.notifyItemInserted(lines.size() - 1);
+        refreshAfterChange();
+        writeToSession("[" + clock.format(new Date()) + "] ⋯ (skipped some speech to keep up)\n\n");
+    }
+
+    /** Whisper finished the current piece: returns when it was spoken, and sends the next one. */
     private long takePending() {
-        Long t = pendingPieces.pollFirst();
+        long t = pieceInWhisper != null ? pieceInWhisper.capturedAt : System.currentTimeMillis();
+        pieceInWhisper = null;
         updateBacklog();
-        return t != null ? t : System.currentTimeMillis();
+        if (listening) sendNextPiece();
+        return t;
     }
 
     /** Whisper read the piece as both expected languages; keep the one that really matches. */
@@ -489,6 +571,13 @@ public class LiveActivity extends AppCompatActivity {
             adapter.notifyItemInserted(lines.size() - 1);
             refreshAfterChange();
             translationQueue.addLast(line);
+            // too far behind: show the oldest waiting lines untranslated (original text) and move on
+            while (translationQueue.size() > MAX_WAITING_FOR_TRANSLATION) {
+                Line old = translationQueue.pollFirst();
+                old.translation = old.original;
+                old.untranslated = true;
+                finishLine(old);
+            }
             translateNext();
         }
     }
@@ -578,7 +667,7 @@ public class LiveActivity extends AppCompatActivity {
 
     private void updateBacklog() {
         if (!listening || paused) return;
-        int waiting = pendingPieces.size() + translationQueue.size();
+        int waiting = waitingPieces.size() + translationQueue.size();
         if (waiting >= 3) setStatus("Catching up (" + waiting + " pieces waiting)", 0xFFE0A100);
         else setStatus("Listening", 0xFF2ECC71);
     }
@@ -628,6 +717,7 @@ public class LiveActivity extends AppCompatActivity {
                     prefs().edit().putString("preset", preset.name()).apply();
                     loadLanguages();
                     refreshTopBar();
+                    refreshSetupBanner();
                     d.dismiss();
                 })
                 .show();
@@ -678,6 +768,7 @@ public class LiveActivity extends AppCompatActivity {
                     expected = picked;
                     saveLanguages();
                     refreshTopBar();
+                    refreshSetupBanner();
                 })
                 .setNegativeButton("Cancel", null)
                 .create();
@@ -699,6 +790,7 @@ public class LiveActivity extends AppCompatActivity {
                     target = all.get(which);
                     saveLanguages();
                     refreshTopBar();
+                    refreshSetupBanner();
                     d.dismiss();
                 })
                 .setNeutralButton("Not listed? Download", (d, w) -> openSettings())
@@ -1069,6 +1161,14 @@ public class LiveActivity extends AppCompatActivity {
             holder.text.setTextSize(TypedValue.COMPLEX_UNIT_SP, latest ? textSizeSp : textSizeSp * 0.82f);
             holder.text.setTextColor(latest ? (line.done ? 0xFFFFFFFF : 0xFFBFD0FF) : 0xFF7F8BA0);
             holder.text.setTypeface(null, latest ? Typeface.BOLD : Typeface.NORMAL);
+            if (line.isMarker) {
+                holder.text.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                holder.text.setTextColor(0xFF8A7440);
+                holder.text.setTypeface(null, Typeface.ITALIC);
+            } else if (line.untranslated) {
+                holder.text.setTextColor(0xFF6F7B90);
+                holder.text.setTypeface(null, Typeface.ITALIC);
+            }
         }
 
         @Override
