@@ -103,7 +103,7 @@ public class LiveActivity extends AppCompatActivity {
      * pause = a pause this long closes the piece.
      */
     private enum Preset {
-        KHUTBAH("Friday khutbah", "Imam speaking slowly, with pauses", "ms", "ar", true, 10000, 6000, 800),
+        KHUTBAH("Friday khutbah", "Malay with Arabic verses and du'a", "ms,ar", "ar", true, 10000, 6000, 800),
         LECTURE("Lecture", "Lecturer mixing languages", "ms,en", "ar", true, 9000, 5000, 650),
         TRANSCRIPT("Transcript only", "Lecture notes, no translation", "ms,en", "ar", false, 12000, 7000, 700),
         FRIENDS("Friends talking", "Fast, short sentences", "en,ms", "ar", true, 7000, 3500, 500);
@@ -1052,6 +1052,11 @@ public class LiveActivity extends AppCompatActivity {
     /** Each session type keeps its own languages (e.g. khutbah: Malay → Arabic). */
     private void loadLanguages() {
         SharedPreferences p = prefs();
+        // one-time upgrade: the khutbah type used to listen for Malay only; now Malay + Arabic
+        if (!p.getBoolean("khutbahUpgraded", false)) {
+            if ("ms".equals(p.getString("KHUTBAH_spoken", "ms"))) p.edit().putString("KHUTBAH_spoken", "ms,ar").apply();
+            p.edit().putBoolean("khutbahUpgraded", true).apply();
+        }
         ArrayList<CustomLocale> spoken = Recognizer.getSupportedLanguages(this);
         expected = new ArrayList<>();
         for (String code : p.getString(preset.name() + "_spoken", preset.defaultSpoken).split(",")) {

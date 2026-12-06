@@ -35,7 +35,7 @@ public class LiveSetupActivity extends AppCompatActivity {
 
     // the same session types and default languages as the Live screen (only the ones that translate need packs)
     private static final String[][] TYPES = {
-            {"KHUTBAH", "ms", "ar"},
+            {"KHUTBAH", "ms,ar", "ar"},
             {"LECTURE", "ms,en", "ar"},
             {"FRIENDS", "en,ms", "ar"},
     };
