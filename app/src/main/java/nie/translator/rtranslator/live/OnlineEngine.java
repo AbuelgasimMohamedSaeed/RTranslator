@@ -56,7 +56,13 @@ public class OnlineEngine {
     }
 
     public static void setKey(Context c, String key) {
-        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("groqKey", key == null ? "" : key.trim()).apply();
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("groqKey", cleanKey(key)).apply();
+    }
+
+    /** Keeps only the characters a key can contain (pasting often adds spaces, line breaks or invisible characters). */
+    public static String cleanKey(String key) {
+        if (key == null) return "";
+        return key.replaceAll("[^A-Za-z0-9_\\-]", "");
     }
 
     public static boolean isEnabled(Context c) {
@@ -86,16 +92,23 @@ public class OnlineEngine {
 
     /** Checks the key. Call from a background thread. Returns null if OK, or a short reason. */
     public static String testKey(String key) {
-        try {
-            HttpURLConnection con = open("models", key);
-            con.setRequestMethod("GET");
-            int code = con.getResponseCode();
-            if (code == 200) return null;
-            if (code == 401) return "The key is wrong or was deleted";
-            return "Groq answered with error " + code;
-        } catch (Exception e) {
-            return "No connection to Groq — check the internet";
+        key = cleanKey(key);
+        if (!key.startsWith("gsk_")) return "That doesn't look like a Groq key (it should start with gsk_)";
+        Exception last = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                HttpURLConnection con = open("models", key);
+                con.setRequestMethod("GET");
+                int code = con.getResponseCode();
+                if (code == 200) return null;
+                if (code == 401) return "The key is wrong or was deleted";
+                if (code == 403) return "Groq refused the connection (403) — your network or region may be blocked";
+                return "Groq answered with error " + code;
+            } catch (Exception e) {
+                last = e;
+            }
         }
+        return "Couldn't reach Groq: " + last.getClass().getSimpleName() + (last.getMessage() != null ? " — " + last.getMessage() : "");
     }
 
     // ---------------------------------------------------------------- speech → text
@@ -193,7 +206,9 @@ public class OnlineEngine {
         HttpURLConnection con = (HttpURLConnection) new URL(BASE + path).openConnection();
         con.setConnectTimeout(8000);
         con.setReadTimeout(20000);
-        con.setRequestProperty("Authorization", "Bearer " + key);
+        con.setRequestProperty("Authorization", "Bearer " + cleanKey(key));
+        con.setRequestProperty("User-Agent", "LiveTranslator-Android");
+        con.setRequestProperty("Accept", "application/json");
         return con;
     }
 
