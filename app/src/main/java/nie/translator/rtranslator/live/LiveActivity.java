@@ -235,6 +235,9 @@ public class LiveActivity extends AppCompatActivity {
         pauseButton.setOnClickListener(v -> togglePause());
         sessionsButton.setOnClickListener(v -> showSessions());
         originalBar.setOnClickListener(v -> toggleOriginal());
+        // tap the status line to re-check the connection now (online/offline)
+        statusText.setOnClickListener(v -> refreshConnection());
+        lagText.setOnClickListener(v -> refreshConnection());
 
         updater = new UpdateChecker(this);
         if (savedInstanceState == null) updater.check(false);   // quietly look for a new version on GitHub
@@ -245,6 +248,7 @@ public class LiveActivity extends AppCompatActivity {
         super.onResume();
         if (updater != null) updater.onResume();
         if (modeButton != null) refreshTopBar();   // online mode may have been switched on in Setup
+        if (statusText != null && !listening) refreshConnection();
         recognizer = global.getSpeechRecognizer();
         translator = global.getTranslator();
         if (recognizer == null || translator == null) {
@@ -505,6 +509,32 @@ public class LiveActivity extends AppCompatActivity {
         } else {
             recognizer.recognize(p.audio, 1, p.langs.get(0).getCode());
         }
+    }
+
+    /** Re-checks internet and the Groq key right now and shows Online or Offline. */
+    private void refreshConnection() {
+        if (OnlineEngine.getKey(this).isEmpty()) {
+            setStatus("Offline — no Groq key yet. Tap Start to add it", 0xFF5C6678);
+            return;
+        }
+        if (!OnlineEngine.isEnabled(this)) {
+            setStatus("Offline — online mode is switched off in Setup", 0xFF5C6678);
+            return;
+        }
+        setStatus("Checking connection…", 0xFFE0A100);
+        final String key = OnlineEngine.getKey(this);
+        new Thread(() -> {
+            final boolean net = OnlineEngine.hasInternet(this);
+            final String error = net ? OnlineEngine.testKey(key) : "no internet";
+            main.post(() -> {
+                if (error == null) {
+                    setStatus(listening ? listeningLabel() : "✓ Online — high accuracy ready", 0xFF2ECC71);
+                } else {
+                    setStatus("Offline — " + error + ". Using the models in the phone", 0xFFE0A100);
+                }
+                refreshTopBar();
+            });
+        }).start();
     }
 
     /** Asks for the Groq key in one step: paste, it tests, switches online on, and starts listening. */
