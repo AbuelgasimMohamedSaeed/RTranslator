@@ -1,0 +1,232 @@
+/*
+ * Live Translator — simple setup screen.
+ * Replaces the technical settings page for everyday use: shows in plain words which language packs
+ * are ready, whether live translation is in fast mode, and one button for each fix.
+ */
+
+package nie.translator.rtranslator.live;
+
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import androidx.appcompat.app.AppCompatActivity;
+
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+
+import nie.translator.rtranslator.Global;
+import nie.translator.rtranslator.settings.SettingsActivity;
+import nie.translator.rtranslator.tools.CustomLocale;
+import nie.translator.rtranslator.voice_translation.neural_networks.translation.Translator;
+
+public class LiveSetupActivity extends AppCompatActivity {
+    private static final int BG = 0xFF0B0E13, CARD = 0xFF141A23, STROKE = 0xFF232C3A;
+    private static final int TEXT = 0xFFFFFFFF, MUTED = 0xFF8A94A6, GOOD = 0xFF2ECC71, WARN = 0xFFFFB547;
+
+    // the same session types and default languages as the Live screen (only the ones that translate need packs)
+    private static final String[][] TYPES = {
+            {"KHUTBAH", "ms", "ar"},
+            {"LECTURE", "ms,en", "ar"},
+            {"FRIENDS", "en,ms", "ar"},
+    };
+
+    private Global global;
+    private LinearLayout content;
+    private boolean refreshing = false;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        global = (Global) getApplication();
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(BG);
+        scroll.setFitsSystemWindows(true);
+        content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(20), dp(16), dp(20), dp(32));
+        scroll.addView(content);
+        setContentView(scroll);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (global.getTranslator() == null) {
+            finish();
+            return;
+        }
+        // packs may have just been downloaded: let the translator pick them up, then redraw
+        showLoading();
+        refreshing = true;
+        global.updateLanguagesAndResources(new Translator.GeneralListener() {
+            @Override
+            public void onSuccess() {
+                runOnUiThread(() -> {
+                    refreshing = false;
+                    render();
+                });
+            }
+
+            @Override
+            public void onFailure(int[] reasons, long value) {
+                runOnUiThread(() -> {
+                    refreshing = false;
+                    render();
+                });
+            }
+        });
+    }
+
+    private void showLoading() {
+        content.removeAllViews();
+        addHeader();
+        TextView t = text("Checking your languages…", 15, MUTED, false);
+        t.setPadding(0, dp(24), 0, 0);
+        content.addView(t);
+    }
+
+    private void addHeader() {
+        TextView back = text("‹  Back", 16, MUTED, false);
+        back.setPadding(0, dp(4), 0, dp(12));
+        back.setOnClickListener(v -> finish());
+        content.addView(back);
+        content.addView(text("Setup", 30, TEXT, true));
+        TextView sub = text("Everything Live Translator needs, in one place.", 15, MUTED, false);
+        sub.setPadding(0, dp(4), 0, dp(8));
+        content.addView(sub);
+    }
+
+    private void render() {
+        content.removeAllViews();
+        addHeader();
+
+        // ---- 1. Language packs ----
+        ArrayList<CustomLocale> ready = global.getLanguages(Global.RTranslatorMode.WALKIE_TALKIE_MODE, true);
+        LinkedHashSet<String> needed = new LinkedHashSet<>();
+        SharedPreferences p = getSharedPreferences("live_translator", MODE_PRIVATE);
+        for (String[] type : TYPES) {
+            for (String code : p.getString(type[0] + "_spoken", type[1]).split(",")) needed.add(code.trim());
+            needed.add(p.getString(type[0] + "_target", type[2]).trim());
+        }
+        LinearLayout packs = card();
+        packs.addView(title("Language packs"));
+        boolean allReady = true;
+        for (String code : needed) {
+            if (code.isEmpty()) continue;
+            CustomLocale l = CustomLocale.getInstance(code);
+            boolean ok = CustomLocale.containsLanguage(ready, l);
+            if (!ok) allReady = false;
+            TextView row = text((ok ? "✓  " : "⬇  ") + l.getDisplayLanguage() + (ok ? "" : "  — needs download"), 16, ok ? TEXT : WARN, false);
+            row.setPadding(0, dp(6), 0, dp(6));
+            packs.addView(row);
+        }
+        packs.addView(note(allReady
+                ? "All the languages your session types use are ready."
+                : "Missing packs are translated slowly by the backup model, or not at all. Each pack is small (about 20–60 MB)."));
+        packs.addView(button(allReady ? "Add more languages" : "Download language packs", !allReady, v -> {
+            Intent i = new Intent(this, SettingsActivity.class);
+            i.putExtra("startWithMozillaManager", true);
+            startActivity(i);
+        }));
+        content.addView(packs);
+
+        // ---- 2. Speed ----
+        boolean fast = global.getTranslationMode() == Translator.MOZILLA || global.isUseMozillaForVoiceTranslation();
+        LinearLayout speed = card();
+        speed.addView(title("Live translation speed"));
+        TextView state = text(fast ? "✓  Fast — the right setting for live subtitles" : "⚠  Slow — live uses the big model", 16, fast ? GOOD : WARN, false);
+        state.setPadding(0, dp(6), 0, dp(6));
+        speed.addView(state);
+        speed.addView(note(fast
+                ? "Live subtitles use the light Mozilla models, so they keep up with the speaker."
+                : "To fix it: tap below, then either select Performance, or turn ON \"Performance Model for Voice Translation Modes\", then tap Apply."));
+        if (!fast) {
+            speed.addView(button("Fix speed", true, v -> {
+                Intent i = new Intent(this, SettingsActivity.class);
+                i.putExtra("startWithModelManager", true);
+                startActivity(i);
+            }));
+        }
+        content.addView(speed);
+
+        // ---- 3. Advanced ----
+        LinearLayout adv = card();
+        adv.addView(title("Advanced settings"));
+        adv.addView(note("Translation models, speech engine and other technical options. You don't need these for normal use."));
+        adv.addView(button("Open advanced settings", false, v -> startActivity(new Intent(this, SettingsActivity.class))));
+        content.addView(adv);
+    }
+
+    // ---- small UI helpers ----
+
+    private LinearLayout card() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(dp(18), dp(16), dp(18), dp(18));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(CARD);
+        bg.setStroke(dp(1), STROKE);
+        bg.setCornerRadius(dp(18));
+        c.setBackground(bg);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(16);
+        c.setLayoutParams(lp);
+        return c;
+    }
+
+    private TextView title(String s) {
+        TextView t = text(s, 18, TEXT, true);
+        t.setPadding(0, 0, 0, dp(6));
+        return t;
+    }
+
+    private TextView note(String s) {
+        TextView t = text(s, 14, MUTED, false);
+        t.setLineSpacing(0, 1.2f);
+        t.setPadding(0, dp(6), 0, dp(12));
+        return t;
+    }
+
+    private TextView button(String s, boolean primary, View.OnClickListener click) {
+        TextView b = text(s, 16, TEXT, true);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(dp(16), dp(14), dp(16), dp(14));
+        GradientDrawable bg = primary
+                ? new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xFF2F6BFF, 0xFF18B6C8})
+                : new GradientDrawable();
+        if (!primary) {
+            bg.setColor(0xFF1A212C);
+            bg.setStroke(dp(1), 0xFF2A3444);
+        }
+        bg.setCornerRadius(dp(26));
+        b.setBackground(bg);
+        b.setOnClickListener(click);
+        return b;
+    }
+
+    private TextView text(String s, int sp, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(null, Typeface.BOLD);
+        return t;
+    }
+
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density);
+    }
+}

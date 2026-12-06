@@ -269,7 +269,7 @@ public class LiveActivity extends AppCompatActivity {
             setupBanner.setVisibility(View.GONE);
         } else {
             setupBanner.setText("⚠  Translation pack missing: " + android.text.TextUtils.join(", ", missing)
-                    + ".\nTap here, then Performance › download it. Until then you'll see the original text.");
+                    + ".\nTap here to download it.");
             setupBanner.setVisibility(View.VISIBLE);
         }
     }
@@ -616,7 +616,7 @@ public class LiveActivity extends AppCompatActivity {
                         new AlertDialog.Builder(LiveActivity.this)
                                 .setTitle("Language pack missing")
                                 .setMessage("The translator for " + line.language.getDisplayLanguage() + " → " + target.getDisplayLanguage()
-                                        + " isn't downloaded yet. I'll show the original text for now.\n\nDownload it in ⋮ › Languages & models.")
+                                        + " isn't downloaded yet. I'll show the original text for now.\n\nDownload it in ⋮ › Setup.")
                                 .setPositiveButton("OK", null)
                                 .show();
                     }
@@ -802,7 +802,7 @@ public class LiveActivity extends AppCompatActivity {
         Menu menu = popup.getMenu();
         menu.add(0, 1, 0, "Text size");
         menu.add(0, 2, 1, "Saved sessions");
-        menu.add(0, 3, 2, "Languages & models");
+        menu.add(0, 3, 2, "Setup (languages & speed)");
         menu.add(0, 4, 3, "Classic modes (conversation, walkie-talkie)");
         menu.add(0, 5, 4, "Check for updates");
         popup.setOnMenuItemClickListener(item -> {
@@ -823,7 +823,7 @@ public class LiveActivity extends AppCompatActivity {
 
     private void openSettings() {
         if (listening) stopListening();
-        startActivity(new Intent(this, SettingsActivity.class));
+        startActivity(new Intent(this, LiveSetupActivity.class));
     }
 
     private void showTextSize() {

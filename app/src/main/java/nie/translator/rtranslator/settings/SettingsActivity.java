@@ -42,6 +42,7 @@ public class SettingsActivity extends GeneralActivity {
     public static final String MODEL_MANAGER = "startModelManager";
     public static final String MOZILLA_MANAGER = "startMozillaManager";
     private Fragment fragment;
+    private boolean openedForLanguagePacks = false;   // Live Translator: opened straight on the language packs list
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -74,9 +75,12 @@ public class SettingsActivity extends GeneralActivity {
 
         Bundle b = getIntent().getExtras();
         boolean startWithModelManager = b != null && b.getBoolean("startWithModelManager");
+        openedForLanguagePacks = b != null && b.getBoolean("startWithMozillaManager");
         if (savedInstanceState != null) {
             //Restore the fragment's instance
             fragment = getSupportFragmentManager().getFragment(savedInstanceState, "fragment_inizialization");
+        } else if(openedForLanguagePacks){
+            startFragment(MOZILLA_MANAGER, null);
         } else if(startWithModelManager){
             startFragment(MODEL_MANAGER, null);
         }else {
@@ -160,7 +164,8 @@ public class SettingsActivity extends GeneralActivity {
                     ((ModelManagerFragment) fragment).applySettings();
                 }
             }else if (fragment instanceof MozillaManagerFragment) {
-                startFragment(MODEL_MANAGER, null);
+                if (openedForLanguagePacks) finish();   // back to Live Translator's setup screen, which applies the new packs
+                else startFragment(MODEL_MANAGER, null);
             }else{
                 super.onBackPressed();
             }
