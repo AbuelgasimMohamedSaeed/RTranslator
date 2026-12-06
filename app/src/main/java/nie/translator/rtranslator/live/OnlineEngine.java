@@ -1,0 +1,279 @@
+/*
+ * Live Translator — online mode.
+ * Sends each piece of speech to Whisper Large v3 on Groq (detects any language by itself),
+ * and translates with a large language model on Groq. Used only when the user saved a Groq key
+ * and the phone is online; otherwise the app falls back to the offline models in the phone.
+ * The key is stored only on the phone (never in the app's code).
+ */
+
+package nie.translator.rtranslator.live;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Locale;
+
+public class OnlineEngine {
+    private static final String PREFS = "live_translator";
+    private static final String BASE = "https://api.groq.com/openai/v1/";
+    public static final String SPEECH_MODEL = "whisper-large-v3";
+    public static final String TRANSLATE_MODEL = "openai/gpt-oss-120b";
+
+    public static class Transcript {
+        public final String text;
+        public final String languageCode;   // e.g. "ms", "ar", "en"
+        Transcript(String text, String languageCode) {
+            this.text = text;
+            this.languageCode = languageCode;
+        }
+    }
+
+    public static class OnlineException extends Exception {
+        public final int httpCode;
+        OnlineException(String message, int httpCode) {
+            super(message);
+            this.httpCode = httpCode;
+        }
+    }
+
+    // ---------------------------------------------------------------- settings
+
+    public static String getKey(Context c) {
+        return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("groqKey", "").trim();
+    }
+
+    public static void setKey(Context c, String key) {
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("groqKey", key == null ? "" : key.trim()).apply();
+    }
+
+    public static boolean isEnabled(Context c) {
+        SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        return p.getBoolean("onlineEnabled", true) && !getKey(c).isEmpty();
+    }
+
+    public static void setEnabled(Context c, boolean on) {
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("onlineEnabled", on).apply();
+    }
+
+    public static boolean hasInternet(Context c) {
+        ConnectivityManager cm = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null) return false;
+        Network n = cm.getActiveNetwork();
+        if (n == null) return false;
+        NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+        return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+    }
+
+    /** True when the next piece should go online. */
+    public static boolean usable(Context c) {
+        return isEnabled(c) && hasInternet(c);
+    }
+
+    // ---------------------------------------------------------------- key test
+
+    /** Checks the key. Call from a background thread. Returns null if OK, or a short reason. */
+    public static String testKey(String key) {
+        try {
+            HttpURLConnection con = open("models", key);
+            con.setRequestMethod("GET");
+            int code = con.getResponseCode();
+            if (code == 200) return null;
+            if (code == 401) return "The key is wrong or was deleted";
+            return "Groq answered with error " + code;
+        } catch (Exception e) {
+            return "No connection to Groq — check the internet";
+        }
+    }
+
+    // ---------------------------------------------------------------- speech → text
+
+    /** Transcribes 16 kHz mono audio. Language is detected automatically. Call from a background thread. */
+    public static Transcript transcribe(Context c, float[] audio, String prompt) throws Exception {
+        byte[] wav = toWav(audio, 16000);
+        String boundary = "----LiveTranslator" + System.nanoTime();
+        HttpURLConnection con = open("audio/transcriptions", getKey(c));
+        con.setRequestMethod("POST");
+        con.setDoOutput(true);
+        con.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        field(body, boundary, "model", SPEECH_MODEL);
+        field(body, boundary, "response_format", "verbose_json");
+        field(body, boundary, "temperature", "0");
+        if (prompt != null && !prompt.isEmpty()) field(body, boundary, "prompt", prompt);
+        body.write(("--" + boundary + "\r\n"
+                + "Content-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\n"
+                + "Content-Type: audio/wav\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        body.write(wav);
+        body.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+
+        try (OutputStream out = con.getOutputStream()) {
+            body.writeTo(out);
+        }
+        JSONObject json = new JSONObject(read(con));
+
+        // keep only the parts Whisper is confident are real speech (drops "Terima kasih" in silence etc.)
+        StringBuilder text = new StringBuilder();
+        JSONArray segments = json.optJSONArray("segments");
+        if (segments != null) {
+            for (int i = 0; i < segments.length(); i++) {
+                JSONObject s = segments.getJSONObject(i);
+                if (s.optDouble("no_speech_prob", 0) > 0.6) continue;
+                if (s.optDouble("avg_logprob", 0) < -1.0) continue;
+                String t = s.optString("text", "").trim();
+                if (t.isEmpty()) continue;
+                if (text.length() > 0) text.append(' ');
+                text.append(t);
+            }
+        } else {
+            text.append(json.optString("text", "").trim());
+        }
+        return new Transcript(text.toString().trim(), languageCode(json.optString("language", "")));
+    }
+
+    // ---------------------------------------------------------------- translation
+
+    /**
+     * Translates one piece of live speech into the target language, using the previous lines as context.
+     * Call from a background thread.
+     */
+    public static String translate(Context c, String text, String sourceLanguage, String targetLanguage,
+                                   String context, boolean khutbah) throws Exception {
+        String system = "You translate live speech into " + targetLanguage + ", one short piece at a time, for subtitles. "
+                + "Output ONLY the " + targetLanguage + " translation of the new piece: no notes, no quotes, no explanations. "
+                + "The piece may be cut in the middle of a sentence; translate what is there naturally. "
+                + "The speech-recognition text may contain small mistakes; translate the most likely intended meaning. "
+                + "Keep names and numbers. If the piece already is in " + targetLanguage + ", return it unchanged.";
+        if (khutbah) {
+            system += " This is an Islamic Friday sermon (khutbah). Use correct Islamic terms in "
+                    + targetLanguage + ". If the piece quotes a Quran verse, hadith or du'a, write it in its correct, well-known Arabic wording.";
+        }
+        String user = (context == null || context.isEmpty() ? "" : "Previous lines (for context only, do not translate):\n" + context + "\n\n")
+                + "New piece (" + sourceLanguage + "):\n" + text;
+
+        JSONObject req = new JSONObject();
+        req.put("model", TRANSLATE_MODEL);
+        req.put("temperature", 0.2);
+        req.put("max_completion_tokens", 600);
+        req.put("reasoning_effort", "low");
+        JSONArray messages = new JSONArray();
+        messages.put(new JSONObject().put("role", "system").put("content", system));
+        messages.put(new JSONObject().put("role", "user").put("content", user));
+        req.put("messages", messages);
+
+        HttpURLConnection con = open("chat/completions", getKey(c));
+        con.setRequestMethod("POST");
+        con.setDoOutput(true);
+        con.setRequestProperty("Content-Type", "application/json");
+        try (OutputStream out = con.getOutputStream()) {
+            out.write(req.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        JSONObject json = new JSONObject(read(con));
+        String out = json.getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "").trim();
+        if (out.isEmpty()) throw new OnlineException("empty translation", 200);
+        return out;
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private static HttpURLConnection open(String path, String key) throws Exception {
+        HttpURLConnection con = (HttpURLConnection) new URL(BASE + path).openConnection();
+        con.setConnectTimeout(8000);
+        con.setReadTimeout(20000);
+        con.setRequestProperty("Authorization", "Bearer " + key);
+        return con;
+    }
+
+    private static String read(HttpURLConnection con) throws Exception {
+        int code = con.getResponseCode();
+        InputStream in = code >= 400 ? con.getErrorStream() : con.getInputStream();
+        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+        if (in != null) {
+            byte[] b = new byte[8192];
+            int n;
+            while ((n = in.read(b)) > 0) buf.write(b, 0, n);
+            in.close();
+        }
+        String body = buf.toString("UTF-8");
+        if (code >= 400) {
+            String reason = code == 401 ? "key rejected" : code == 429 ? "free limit reached, wait a minute" : "error " + code;
+            throw new OnlineException(reason, code);
+        }
+        return body;
+    }
+
+    private static void field(ByteArrayOutputStream body, String boundary, String name, String value) throws Exception {
+        body.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + name + "\"\r\n\r\n"
+                + value + "\r\n").getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** float samples (-1..1) → 16-bit PCM WAV file in memory. */
+    static byte[] toWav(float[] samples, int sampleRate) {
+        int dataLen = samples.length * 2;
+        byte[] out = new byte[44 + dataLen];
+        writeString(out, 0, "RIFF");
+        writeInt(out, 4, 36 + dataLen);
+        writeString(out, 8, "WAVE");
+        writeString(out, 12, "fmt ");
+        writeInt(out, 16, 16);
+        writeShort(out, 20, (short) 1);      // PCM
+        writeShort(out, 22, (short) 1);      // mono
+        writeInt(out, 24, sampleRate);
+        writeInt(out, 28, sampleRate * 2);   // byte rate
+        writeShort(out, 32, (short) 2);      // block align
+        writeShort(out, 34, (short) 16);     // bits
+        writeString(out, 36, "data");
+        writeInt(out, 40, dataLen);
+        int o = 44;
+        for (float f : samples) {
+            float v = Math.max(-1f, Math.min(1f, f));
+            short s = (short) (v * 32767);
+            out[o++] = (byte) (s & 0xff);
+            out[o++] = (byte) ((s >> 8) & 0xff);
+        }
+        return out;
+    }
+
+    private static void writeString(byte[] b, int at, String s) {
+        for (int i = 0; i < s.length(); i++) b[at + i] = (byte) s.charAt(i);
+    }
+
+    private static void writeInt(byte[] b, int at, int v) {
+        b[at] = (byte) v; b[at + 1] = (byte) (v >> 8); b[at + 2] = (byte) (v >> 16); b[at + 3] = (byte) (v >> 24);
+    }
+
+    private static void writeShort(byte[] b, int at, short v) {
+        b[at] = (byte) v; b[at + 1] = (byte) (v >> 8);
+    }
+
+    private static HashMap<String, String> namesToCodes;
+
+    /** Whisper says "malay", "arabic", "english"… → "ms", "ar", "en". */
+    static synchronized String languageCode(String name) {
+        if (name == null) return "";
+        String n = name.trim().toLowerCase(Locale.ROOT);
+        if (n.length() == 2) return n;
+        if (namesToCodes == null) {
+            namesToCodes = new HashMap<>();
+            for (Locale l : Locale.getAvailableLocales()) {
+                String display = l.getDisplayLanguage(Locale.ENGLISH).toLowerCase(Locale.ROOT);
+                if (!display.isEmpty() && !namesToCodes.containsKey(display)) namesToCodes.put(display, l.getLanguage());
+            }
+        }
+        String code = namesToCodes.get(n);
+        return code != null ? code : "";
+    }
+}

@@ -163,6 +163,10 @@ public class LiveActivity extends AppCompatActivity {
     private RecyclerView linesView;
     private LinesAdapter adapter;
     private UpdateChecker updater;
+    // online mode: one worker for speech, one for translation, so results stay in order
+    private final java.util.concurrent.ExecutorService speechWorker = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final java.util.concurrent.ExecutorService translateWorker = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private boolean lastPieceOnline = false;
 
     private class Line {
         final String original;
@@ -239,6 +243,7 @@ public class LiveActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         if (updater != null) updater.onResume();
+        if (modeButton != null) refreshTopBar();   // online mode may have been switched on in Setup
         recognizer = global.getSpeechRecognizer();
         translator = global.getTranslator();
         if (recognizer == null || translator == null) {
@@ -255,7 +260,7 @@ public class LiveActivity extends AppCompatActivity {
     /** Warns (and links to the download page) when the translator can't handle the chosen languages yet. */
     private void refreshSetupBanner() {
         if (setupBanner == null || global == null) return;
-        if (!preset.translate || target == null) {
+        if (!preset.translate || target == null || OnlineEngine.isEnabled(this)) {   // online mode needs no packs
             setupBanner.setVisibility(View.GONE);
             return;
         }
@@ -286,6 +291,8 @@ public class LiveActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        speechWorker.shutdownNow();
+        translateWorker.shutdownNow();
         if (listening) stopListening();
         if (recorder != null) {
             recorder.destroy();
@@ -344,7 +351,7 @@ public class LiveActivity extends AppCompatActivity {
         pauseButton.setText("❚❚");
         emptyHint.setText("Listening…\nThe first line appears a few seconds after the speaker starts.");
         emptyHint.setVisibility(View.VISIBLE);
-        setStatus("Listening", 0xFF2ECC71);
+        setStatus(listeningLabel(), 0xFF2ECC71);
     }
 
     private void stopListening() {
@@ -387,7 +394,7 @@ public class LiveActivity extends AppCompatActivity {
         } else {
             recorder.start();
             pauseButton.setText("❚❚");
-            setStatus("Listening", 0xFF2ECC71);
+            setStatus(listeningLabel(), 0xFF2ECC71);
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
     }
@@ -476,11 +483,60 @@ public class LiveActivity extends AppCompatActivity {
                 takePending();
             }
         }, 30000);
+        if (OnlineEngine.usable(this)) {
+            sendPieceOnline(p);
+            return;
+        }
+        recognizeOffline(p);
+    }
+
+    private void recognizeOffline(Piece p) {
+        lastPieceOnline = false;
         if (p.langs.size() >= 2) {
             recognizer.recognize(p.audio, 1, p.langs.get(0).getCode(), p.langs.get(1).getCode());
         } else {
             recognizer.recognize(p.audio, 1, p.langs.get(0).getCode());
         }
+    }
+
+    /** Online mode: Whisper Large on Groq. Detects any language. Falls back to offline if it fails. */
+    private void sendPieceOnline(final Piece p) {
+        final String prompt = whisperPrompt();
+        speechWorker.execute(() -> {
+            try {
+                final OnlineEngine.Transcript t = OnlineEngine.transcribe(this, p.audio, prompt);
+                main.post(() -> {
+                    if (pieceInWhisper != p) return;   // timed out or session stopped
+                    lastPieceOnline = true;
+                    long capturedAt = takePending();
+                    if (t.text.isEmpty()) return;
+                    CustomLocale lang = t.languageCode.isEmpty() ? (expected.isEmpty() ? null : expected.get(0)) : CustomLocale.getInstance(t.languageCode);
+                    if (lang == null) return;
+                    accept(t.text, lang, capturedAt);
+                });
+            } catch (final Exception e) {
+                main.post(() -> {
+                    if (pieceInWhisper != p || !listening) return;
+                    Log.e(TAG, "online speech failed: " + e.getMessage());
+                    setStatus("Online failed (" + e.getMessage() + ") — using offline", 0xFFE0A100);
+                    recognizeOffline(p);   // same piece, offline model
+                });
+            }
+        });
+    }
+
+    /** Hints for Whisper: the kind of speech plus the last line, so names and terms stay consistent. */
+    private String whisperPrompt() {
+        StringBuilder sb = new StringBuilder();
+        if (preset == Preset.KHUTBAH) {
+            sb.append("Khutbah Jumaat. Sidang Jumaat yang dirahmati Allah, bertakwalah kepada Allah. ");
+            sb.append("يا أيها الذين آمنوا اتقوا الله. Rasulullah SAW, iman, takwa. ");
+        }
+        if (!lastOriginal.isEmpty()) {
+            String last = lastOriginal.length() > 180 ? lastOriginal.substring(lastOriginal.length() - 180) : lastOriginal;
+            sb.append(last);
+        }
+        return sb.toString().trim();
     }
 
     /** Too far behind: drop the older waiting pieces and keep only the newest, so we jump back to "now". */
@@ -590,6 +646,51 @@ public class LiveActivity extends AppCompatActivity {
         if (translating || translationQueue.isEmpty() || translator == null) return;
         final Line line = translationQueue.pollFirst();
         translating = true;
+        if (OnlineEngine.usable(this)) {
+            translateOnline(line);
+            return;
+        }
+        translateOffline(line);
+    }
+
+    private void translateOnline(final Line line) {
+        final String context = recentOriginals(line, 2);
+        final String source = line.language.getDisplayLanguage(Locale.ENGLISH);
+        final String targetName = target.getDisplayLanguage(Locale.ENGLISH);
+        final boolean khutbah = preset == Preset.KHUTBAH;
+        translateWorker.execute(() -> {
+            try {
+                final String out = OnlineEngine.translate(this, line.original, source, targetName, context, khutbah);
+                main.post(() -> {
+                    translating = false;
+                    line.translation = out;
+                    finishLine(line);
+                    translateNext();
+                });
+            } catch (final Exception e) {
+                main.post(() -> {
+                    Log.e(TAG, "online translation failed: " + e.getMessage());
+                    setStatus("Online translation failed (" + e.getMessage() + ") — using offline", 0xFFE0A100);
+                    translateOffline(line);   // translating stays true until the offline result arrives
+                });
+            }
+        });
+    }
+
+    /** The originals said just before this line, as context for the translator. */
+    private String recentOriginals(Line line, int count) {
+        StringBuilder sb = new StringBuilder();
+        int index = lines.indexOf(line);
+        for (int i = Math.max(0, index - count); i >= 0 && i < index; i++) {
+            Line l = lines.get(i);
+            if (l.isMarker) continue;
+            sb.append(l.original).append('\n');
+        }
+        return sb.toString().trim();
+    }
+
+    private void translateOffline(final Line line) {
+        translating = true;
         translator.translate(line.original, line.language, target, 1, false, Global.RTranslatorMode.WALKIE_TALKIE_MODE, new Translator.TranslateListener() {
             @Override
             public void onTranslatedText(String textToTranslate, String translatedText, String[] synonyms, long resultID, boolean isFinal, ResultType resultType, CustomLocale inputLanguage, CustomLocale outputLanguage) {
@@ -675,7 +776,7 @@ public class LiveActivity extends AppCompatActivity {
         if (!listening || paused) return;
         int waiting = waitingPieces.size() + translationQueue.size();
         if (waiting >= 3) setStatus("Catching up (" + waiting + " pieces waiting)", 0xFFE0A100);
-        else setStatus("Listening", 0xFF2ECC71);
+        else setStatus(listeningLabel(), 0xFF2ECC71);
     }
 
     // =====================================================================================
@@ -1087,6 +1188,9 @@ public class LiveActivity extends AppCompatActivity {
     }
 
     private String describeLanguages() {
+        if (OnlineEngine.isEnabled(this)) {   // online Whisper detects any language by itself
+            return preset.translate ? "Any language  →  " + (target != null ? target.getDisplayLanguage() : "?") : "Any language";
+        }
         StringBuilder sb = new StringBuilder();
         for (CustomLocale l : expected) {
             if (sb.length() > 0) sb.append(" + ");
@@ -1095,6 +1199,12 @@ public class LiveActivity extends AppCompatActivity {
         if (sb.length() == 0) sb.append("Choose languages");
         if (preset.translate) sb.append("  →  ").append(target != null ? target.getDisplayLanguage() : "?");
         return sb.toString();
+    }
+
+    private String listeningLabel() {
+        if (OnlineEngine.usable(this)) return "Listening  ·  Online, high accuracy";
+        if (OnlineEngine.isEnabled(this)) return "Listening  ·  Offline (no internet)";
+        return "Listening  ·  Offline";
     }
 
     private void setStatus(String text, int color) {

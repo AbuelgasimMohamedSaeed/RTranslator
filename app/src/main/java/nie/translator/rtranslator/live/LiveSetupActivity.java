@@ -15,6 +15,9 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.content.ClipboardManager;
+import android.text.InputType;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -113,6 +116,9 @@ public class LiveSetupActivity extends AppCompatActivity {
         content.removeAllViews();
         addHeader();
 
+        // ---- 0. Online accuracy ----
+        content.addView(onlineCard());
+
         // ---- 1. Language packs ----
         ArrayList<CustomLocale> ready = global.getLanguages(Global.RTranslatorMode.WALKIE_TALKIE_MODE, true);
         LinkedHashSet<String> needed = new LinkedHashSet<>();
@@ -122,7 +128,7 @@ public class LiveSetupActivity extends AppCompatActivity {
             needed.add(p.getString(type[0] + "_target", type[2]).trim());
         }
         LinearLayout packs = card();
-        packs.addView(title("Language packs"));
+        packs.addView(title(OnlineEngine.isEnabled(this) ? "Offline language packs (backup)" : "Language packs"));
         boolean allReady = true;
         for (String code : needed) {
             if (code.isEmpty()) continue;
@@ -181,7 +187,121 @@ public class LiveSetupActivity extends AppCompatActivity {
         content.addView(adv);
     }
 
+    private LinearLayout onlineCard() {
+        LinearLayout card = card();
+        card.addView(title("Online accuracy"));
+        final String saved = OnlineEngine.getKey(this);
+        final boolean on = OnlineEngine.isEnabled(this);
+        TextView state;
+        if (saved.isEmpty()) {
+            state = text("○  Off — paste your free Groq key to turn it on", 16, WARN, false);
+        } else if (on) {
+            state = text("✓  On — key saved (…" + saved.substring(Math.max(0, saved.length() - 4)) + ")", 16, GOOD, false);
+        } else {
+            state = text("○  Paused — key saved, online mode switched off", 16, MUTED, false);
+        }
+        state.setPadding(0, dp(6), 0, dp(6));
+        card.addView(state);
+        card.addView(note("With internet, speech goes to the large Whisper model and a large AI translator: it understands Malay, English and Arabic by itself and is far more accurate. "
+                + "Without internet it falls back to the offline models. Uses about 2 MB of data per minute; the audio is sent to Groq."));
+
+        final EditText input = new EditText(this);
+        input.setHint("gsk_…  paste key here");
+        input.setHintTextColor(0xFF5C6678);
+        input.setTextColor(TEXT);
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xFF0F141B);
+        bg.setStroke(dp(1), 0xFF2A3444);
+        bg.setCornerRadius(dp(12));
+        input.setBackground(bg);
+        input.setPadding(dp(14), dp(12), dp(14), dp(12));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(10);
+        input.setLayoutParams(lp);
+        card.addView(input);
+
+        final TextView result = text("", 15, MUTED, false);
+        result.setPadding(0, 0, 0, dp(10));
+
+        card.addView(spaced(button("Paste from clipboard", false, v -> {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip().getItemCount() > 0) {
+                CharSequence clip = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
+                input.setText(clip == null ? "" : clip.toString().trim());
+            }
+        })));
+        card.addView(spaced(button("Save and test", true, v -> {
+            final String key = input.getText().toString().trim().isEmpty() ? saved : input.getText().toString().trim();
+            if (key.isEmpty()) {
+                result.setTextColor(WARN);
+                result.setText("Paste the key first.");
+                return;
+            }
+            result.setTextColor(MUTED);
+            result.setText("Testing the key…");
+            new Thread(() -> {
+                final String error = OnlineEngine.testKey(key);
+                runOnUiThread(() -> {
+                    if (error == null) {
+                        OnlineEngine.setKey(this, key);
+                        OnlineEngine.setEnabled(this, true);
+                        result.setTextColor(GOOD);
+                        result.setText("✓ Key works. Online mode is on.");
+                        main().postDelayed(this::render, 1200);
+                    } else {
+                        result.setTextColor(WARN);
+                        result.setText("✗ " + error);
+                    }
+                });
+            }).start();
+        })));
+        card.addView(result);
+        if (!saved.isEmpty()) {
+            card.addView(button(on ? "Switch online mode off" : "Switch online mode on", false, v -> {
+                OnlineEngine.setEnabled(this, !on);
+                render();
+            }));
+        }
+        return card;
+    }
+
+    private android.os.Handler mainHandler;
+
+    private android.os.Handler main() {
+        if (mainHandler == null) mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+        return mainHandler;
+    }
+
+    private View spaced(View v) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(10);
+        v.setLayoutParams(lp);
+        return v;
+    }
+
     private void runTest(TextView result) {
+        if (OnlineEngine.usable(this)) {   // test the online translator
+            result.setTextColor(MUTED);
+            result.setText("Translating online “Selamat pagi, apa khabar semua?” …");
+            final long start = System.currentTimeMillis();
+            new Thread(() -> {
+                try {
+                    final String out = OnlineEngine.translate(this, "Selamat pagi, apa khabar semua?", "Malay", "Arabic", "", false);
+                    runOnUiThread(() -> {
+                        result.setTextColor(GOOD);
+                        result.setText("✓  " + out + "\n(online, " + (System.currentTimeMillis() - start) + " ms)");
+                    });
+                } catch (Exception e) {
+                    runOnUiThread(() -> {
+                        result.setTextColor(WARN);
+                        result.setText("✗  Online failed: " + e.getMessage() + "\nSend me a screenshot of this.");
+                    });
+                }
+            }).start();
+            return;
+        }
         CustomLocale ms = CustomLocale.getInstance("ms");
         CustomLocale ar = CustomLocale.getInstance("ar");
         ArrayList<CustomLocale> ready = global.getLanguages(Global.RTranslatorMode.WALKIE_TALKIE_MODE, true);
