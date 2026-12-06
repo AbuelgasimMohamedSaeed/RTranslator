@@ -112,6 +112,8 @@ android {
     }
     configurations.all {
         resolutionStrategy.force 'com.google.code.findbugs:jsr305:3.0.2'
+        // pin the version nimbus-jose-jwt asks for as a range, so Gradle doesn't need to read Maven version lists
+        resolutionStrategy.force 'net.minidev:json-smart:2.3'
         resolutionStrategy.force "com.android.support:support-annotations:$supportLibraryVersion"
     }
     productFlavors {

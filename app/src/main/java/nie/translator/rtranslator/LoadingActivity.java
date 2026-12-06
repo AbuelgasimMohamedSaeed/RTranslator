@@ -219,7 +219,10 @@ public class LoadingActivity extends GeneralActivity {
     private void startVoiceTranslationActivity() {
         if(!START_IMAGE) {
             startingActivity = true;
-            Intent intent = new Intent(LoadingActivity.this, VoiceTranslationActivity.class);
+            // Live Translator: open the live subtitles screen, unless a widget asked for a classic mode
+            Intent mainIntentCheck = getIntent();
+            boolean classicMode = mainIntentCheck != null && mainIntentCheck.hasExtra("start_mode");
+            Intent intent = new Intent(LoadingActivity.this, classicMode ? VoiceTranslationActivity.class : nie.translator.rtranslator.live.LiveActivity.class);
             intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
 
             // Eventually we forward the start_mode value to VoiceTranslationActivity

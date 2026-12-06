@@ -144,7 +144,7 @@ public class UserDataFragment extends Fragment {
                     /*//modification of the firstStart
                     global.setFirstStart(false);
                     //start activity
-                    Intent intent = new Intent(activity, VoiceTranslationActivity.class);
+                    Intent intent = new Intent(activity, nie.translator.rtranslator.live.LiveActivity.class);
                     intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     activity.startActivity(intent);
                     activity.finish();*/

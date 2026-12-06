@@ -118,6 +118,37 @@ public class Recorder {
     private volatile boolean destroyed;
     private boolean pendingStart;
 
+    // Live Translator: optional per-recorder overrides (-1 = use the app-wide settings).
+    // Live subtitles need short pieces so the text keeps up with the speaker.
+    private volatile int maxSpeechLengthOverrideMillis = -1;
+    private volatile int speechTimeoutOverrideMillis = -1;
+    private volatile int prevVoiceDurationOverrideMillis = -1;
+    // after this long, any short gap (a breath) is enough to close the piece
+    private volatile int softCutAfterMillis = -1;
+    private static final int SOFT_CUT_GAP_MILLIS = 200;
+
+    public void setSoftCut(int softCutAfterMillis) {
+        this.softCutAfterMillis = softCutAfterMillis;
+    }
+
+    public void setLiveOverrides(int maxSpeechLengthMillis, int speechTimeoutMillis, int prevVoiceDurationMillis) {
+        this.maxSpeechLengthOverrideMillis = Math.min(maxSpeechLengthMillis, MAX_SPEECH_LENGTH_MILLIS);
+        this.speechTimeoutOverrideMillis = speechTimeoutMillis;
+        this.prevVoiceDurationOverrideMillis = prevVoiceDurationMillis;
+    }
+
+    private int getMaxSpeechLength() {
+        return maxSpeechLengthOverrideMillis > 0 ? maxSpeechLengthOverrideMillis : MAX_SPEECH_LENGTH_MILLIS;
+    }
+
+    private int getSpeechTimeout() {
+        return speechTimeoutOverrideMillis > 0 ? speechTimeoutOverrideMillis : global.getSpeechTimeout();
+    }
+
+    private int getPrevVoiceDuration() {
+        return prevVoiceDurationOverrideMillis >= 0 ? prevVoiceDurationOverrideMillis : global.getPrevVoiceDuration();
+    }
+
 
     public Recorder(Global global, boolean useBluetoothHeadset, @NonNull Callback callback, @Nullable ConversationService.BluetoothHeadsetCallback bluetoothHeadsetCallback, VadSilero vad) {
         this.useBluetoothHeadset = useBluetoothHeadset;
@@ -492,7 +523,7 @@ public class Recorder {
                         if (isManualMode) {
                             prevVoiceLength = (int) (0.1 * sampleRate);  //if we are using manual mode we use a reduced prev voice duration
                         } else {
-                            prevVoiceLength = (global.getPrevVoiceDuration() * sampleRate) / 1000;
+                            prevVoiceLength = (getPrevVoiceDuration() * sampleRate) / 1000;
                         }
                         int size;
                         int oldTailIndex = tailIndex;
@@ -538,11 +569,12 @@ public class Recorder {
                                 }
                             }
                             mLastVoiceHeardMillis = now;
-                            if (now - (mVoiceStartedMillis - global.getPrevVoiceDuration()) > MAX_SPEECH_LENGTH_MILLIS) {  //if we are listening voice for more than MAX_SPEECH_LENGTH_MILLIS
+                            if (now - (mVoiceStartedMillis - getPrevVoiceDuration()) > getMaxSpeechLength()) {  //if we are listening voice for more than MAX_SPEECH_LENGTH_MILLIS
                                 executeEnd();
                             }
                         } else if (mLastVoiceHeardMillis != Long.MAX_VALUE) {   // use Long's maximum limit to indicate that we have no voice (the mic is not listening)
-                            if ((now - mLastVoiceHeardMillis > global.getSpeechTimeout()) || shouldVirtualMuteMic()) {  //if we had not heard voice for global.getSpeechTimeout() ms or the mic is virtually muted
+                            boolean softCut = softCutAfterMillis > 0 && (now - mVoiceStartedMillis > softCutAfterMillis) && (now - mLastVoiceHeardMillis > SOFT_CUT_GAP_MILLIS);
+                            if ((now - mLastVoiceHeardMillis > getSpeechTimeout()) || softCut || shouldVirtualMuteMic()) {  //if we had not heard voice for global.getSpeechTimeout() ms or the mic is virtually muted
                                 executeEnd();
                             }
                         }
