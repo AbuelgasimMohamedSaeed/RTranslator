@@ -169,7 +169,8 @@ public class OnlineEngine {
                 + "Output ONLY the " + targetLanguage + " translation of the new piece: no notes, no quotes, no explanations. "
                 + "The piece may be cut in the middle of a sentence; translate what is there naturally. "
                 + "The speech-recognition text may contain small mistakes; translate the most likely intended meaning. "
-                + "Keep names and numbers. If the piece already is in " + targetLanguage + ", return it unchanged.";
+                + "Keep names and numbers. If the piece already is in " + targetLanguage + ", return it unchanged. "
+                + "Always answer in " + targetLanguage + (targetLanguage.equalsIgnoreCase("Arabic") ? " (Modern Standard Arabic, Arabic script)" : "") + ", never in the source language or English.";
         if (khutbah) {
             system += " This is an Islamic Friday sermon (khutbah). Use correct Islamic terms in "
                     + targetLanguage + ". If the piece quotes a Quran verse, hadith or du'a, write it in its correct, well-known Arabic wording.";

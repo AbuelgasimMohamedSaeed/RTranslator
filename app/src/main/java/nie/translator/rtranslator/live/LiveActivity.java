@@ -759,8 +759,8 @@ public class LiveActivity extends AppCompatActivity {
 
     private void translateOnline(final Line line) {
         final String context = recentOriginals(line, 2);
-        final String source = line.language.getDisplayLanguage(Locale.ENGLISH);
-        final String targetName = target.getDisplayLanguage(Locale.ENGLISH);
+        final String source = englishName(line.language);
+        final String targetName = englishName(target);
         final boolean khutbah = preset == Preset.KHUTBAH;
         translateWorker.execute(() -> {
             try {
@@ -779,6 +779,12 @@ public class LiveActivity extends AppCompatActivity {
                 });
             }
         });
+    }
+
+    /** "ar" -> "Arabic". (CustomLocale.getDisplayLanguage(Locale) has a bug and always returns the given locale's name.) */
+    private static String englishName(CustomLocale l) {
+        String name = Locale.forLanguageTag(l.getCode()).getDisplayLanguage(Locale.ENGLISH);
+        return name == null || name.isEmpty() ? l.getCode() : name;
     }
 
     /** The originals said just before this line, as context for the translator. */
