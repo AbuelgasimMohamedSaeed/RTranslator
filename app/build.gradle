@@ -28,11 +28,11 @@ android {
     //compileSdkVersion 33  //33
     ndkVersion "28.0.12674087"
     defaultConfig {
-        applicationId "nie.translator.rtranslator"
+        applicationId "com.gasim.livetranslator"
         targetSdkVersion 36   //32
         compileSdk 36
-        versionName '3.0.0-beta2'
-        versionCode 27
+        versionName "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        versionCode 100 + (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInteger()
         minSdkVersion 28
         externalNativeBuild {
             cmake {
@@ -70,6 +70,16 @@ android {
         buildConfig true
     }
 
+    signingConfigs {
+        // Fixed key committed to the repo so every new build installs over the old one.
+        liveTranslator {
+            storeFile file('livetranslator.keystore')
+            storePassword 'livetranslator'
+            keyAlias 'livetranslator'
+            keyPassword 'livetranslator'
+        }
+    }
+
     buildTypes {
         debug {
             minifyEnabled false
@@ -91,7 +101,7 @@ android {
             proguardFiles getDefaultProguardFile(
                     'proguard-android-optimize.txt'),
                     'proguard-rules.pro'
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.liveTranslator
         }
     }
     lintOptions {

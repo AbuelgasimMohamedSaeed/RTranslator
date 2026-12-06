@@ -109,7 +109,7 @@
 
         <provider
             android:name="androidx.core.content.FileProvider"
-            android:authorities="com.gallery.RTranslator.2.0.provider"
+            android:authorities="com.gasim.livetranslator.provider"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data
