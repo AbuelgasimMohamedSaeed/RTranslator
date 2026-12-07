@@ -1,0 +1,15 @@
+# TOPIC: Lecture terms (add the words from your courses here)
+# HOW TO ADD A LINE
+#   words to listen for | the right translation
+# - Left side: the words as they are heard, in any language (Malay, English, Arabic or
+#   how Arabic sounds in Latin letters). Separate several with commas.
+# - Right side (after the last |): the exact text the translator must use.
+# - Lines starting with # are notes. Every mode of the app uses every file.
+
+data analytics, analitik data | تحليلات البيانات
+data analyst, penganalisis data | محلل بيانات
+data scientist, saintis data | عالم بيانات
+data pipeline, pipeline | خط معالجة البيانات
+dashboard | لوحة المعلومات
+machine learning, pembelajaran mesin | تعلم الآلة
+dataset, set data | مجموعة البيانات

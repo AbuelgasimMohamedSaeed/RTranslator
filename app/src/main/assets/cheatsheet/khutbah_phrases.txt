@@ -1,0 +1,21 @@
+# TOPIC: Khutbah phrases (Malay and standard Arabic)
+# HOW TO ADD A LINE
+#   words to listen for | the right translation
+# - Left side: the words as they are heard, in any language (Malay, English, Arabic or
+#   how Arabic sounds in Latin letters). Separate several with commas.
+# - Right side (after the last |): the exact text the translator must use.
+# - Lines starting with # are notes. Every mode of the app uses every file.
+
+sidang Jumaat yang dirahmati Allah | أيها المصلون الكرام رحمكم الله
+sidang Jumaat sekalian | معاشر المسلمين
+muslimin dan muslimat | المسلمون والمسلمات
+marilah kita bertakwa kepada Allah, bertakwalah kepada Allah | اتقوا الله
+melaksanakan segala perintah-Nya, meninggalkan segala larangan-Nya | بفعل أوامره واجتناب نواهيه
+innalhamdulillah, inna al-hamda lillah, nahmaduhu wa nasta'inuhu | إن الحمد لله نحمده ونستعينه ونستغفره
+asyhadu an la ilaha illallah, ashhadu an la ilaha illallah | أشهد أن لا إله إلا الله وحده لا شريك له، وأشهد أن محمدًا عبده ورسوله
+allahumma solli, allahumma salli, sayyidina muhammad | اللهم صل وسلم وبارك على سيدنا محمد وعلى آله وصحبه أجمعين
+amma ba'du, amma ba'd, ya ibadallah, usikum wa nafsi | أما بعد، فيا عباد الله، أوصيكم ونفسي بتقوى الله فقد فاز المتقون
+a'uzubillah, auzubillah, bismillahirrahmanirrahim | أعوذ بالله من الشيطان الرجيم، بسم الله الرحمن الرحيم
+barakallahu li walakum | بارك الله لي ولكم في القرآن العظيم، ونفعني وإياكم بما فيه من الآيات والذكر الحكيم
+aqulu qauli haza, aqulu qawli hadha | أقول قولي هذا وأستغفر الله العظيم لي ولكم ولسائر المسلمين فاستغفروه إنه هو الغفور الرحيم
+fazkurullah, fadhkurullah, wa lazikrullahi akbar | فاذكروا الله العظيم يذكركم، واشكروه على نعمه يزدكم، ولذكر الله أكبر، والله يعلم ما تصنعون

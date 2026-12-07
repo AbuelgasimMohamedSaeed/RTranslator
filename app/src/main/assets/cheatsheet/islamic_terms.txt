@@ -1,0 +1,65 @@
+# TOPIC: Islamic terms (Malay, English → Arabic)
+# HOW TO ADD A LINE
+#   words to listen for | the right translation
+# - Left side: the words as they are heard, in any language (Malay, English, Arabic or
+#   how Arabic sounds in Latin letters). Separate several with commas.
+# - Right side (after the last |): the exact text the translator must use.
+# - Lines starting with # are notes. Every mode of the app uses every file.
+
+Allah SWT, Allah subhanahu wa ta'ala | الله سبحانه وتعالى
+Rasulullah SAW, Rasulullah, the Messenger of Allah | رسول الله ﷺ
+Nabi Muhammad, Prophet Muhammad | النبي محمد ﷺ
+para sahabat, the Companions | الصحابة رضي الله عنهم
+akidah, aqidah, creed | العقيدة
+tauhid, tawhid, monotheism | التوحيد
+iman, faith | الإيمان
+takwa, taqwa | التقوى
+ihsan | الإحسان
+akhlak, character, morals | الأخلاق
+ibadah, worship | العبادة
+syariat, sharia, Islamic law | الشريعة
+sunnah | السنة
+hadis, hadith | الحديث
+al-Quran, Quran | القرآن الكريم
+ayat, verse | الآية
+surah | السورة
+solat, salah, prayer | الصلاة
+solat berjemaah, congregational prayer | صلاة الجماعة
+zakat | الزكاة
+puasa, fasting | الصيام
+haji, hajj | الحج
+sedekah, charity | الصدقة
+zikir, berzikir, remembrance of Allah | الذكر
+doa, du'a, supplication | الدعاء
+ummah | الأمة
+umat Islam | الأمة الإسلامية
+jemaah, congregation | المصلون
+pahala, reward | الأجر والثواب
+dosa, sins | الذنوب
+syurga, paradise | الجنة
+neraka, hellfire | النار
+hari akhirat, akhirat, the hereafter | الآخرة
+hari kiamat, day of judgement | يوم القيامة
+dunia | الدنيا
+halal | الحلال
+haram | الحرام
+ikhlas, sincerity | الإخلاص
+sabar, patience | الصبر
+syukur, gratitude | الشكر
+taubat, repentance | التوبة
+istighfar | الاستغفار
+hidayah, guidance | الهداية
+fitnah | الفتنة
+amanah | الأمانة
+ilmu, knowledge | العلم
+tarbiah, pendidikan anak | التربية
+ibu bapa, parents | الوالدان
+anak-anak | الأبناء
+keluarga, family | الأسرة
+rezeki, provision | الرزق
+nikmat, blessing | النعمة
+maksiat | المعاصي
+syirik, shirk | الشرك
+bid'ah, bidaah | البدعة
+jihad | الجهاد
+dakwah, da'wah | الدعوة

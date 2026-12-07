@@ -119,6 +119,9 @@ public class LiveSetupActivity extends AppCompatActivity {
         // ---- 0. Online accuracy ----
         content.addView(onlineCard());
 
+        // ---- Cheat sheet ----
+        content.addView(cheatSheetCard());
+
         // ---- 1. Language packs ----
         ArrayList<CustomLocale> ready = global.getLanguages(Global.RTranslatorMode.WALKIE_TALKIE_MODE, true);
         LinkedHashSet<String> needed = new LinkedHashSet<>();
@@ -265,6 +268,74 @@ public class LiveSetupActivity extends AppCompatActivity {
             }));
         }
         return card;
+    }
+
+    private LinearLayout cheatSheetCard() {
+        LinearLayout card = card();
+        card.addView(title("Cheat sheet"));
+        CheatSheet sheet = CheatSheet.get(this);
+        StringBuilder topics = new StringBuilder();
+        for (java.util.Map.Entry<String, Integer> t : sheet.topics().entrySet()) {
+            topics.append("•  ").append(capitalize(t.getKey())).append("  —  ").append(t.getValue()).append("\n");
+        }
+        TextView count = text("✓  " + sheet.size() + " lines in " + sheet.topics().size() + " topics", 16, GOOD, false);
+        count.setPadding(0, dp(6), 0, dp(4));
+        card.addView(count);
+        TextView list = text(topics.toString().trim(), 14, TEXT, false);
+        list.setLineSpacing(0, 1.3f);
+        list.setPadding(0, dp(4), 0, dp(4));
+        card.addView(list);
+        String when = sheet.isFromGithub()
+                ? "Latest from GitHub, " + new java.text.SimpleDateFormat("d MMM, h:mm a", java.util.Locale.US).format(new java.util.Date(sheet.updatedAt()))
+                : "Built-in copy (opens the newest from GitHub when online)";
+        card.addView(note(when + ".\nEvery mode uses it: for each sentence, only the lines that match what was said are sent to the translator."));
+
+        final TextView status = text("", 15, MUTED, false);
+        status.setPadding(0, 0, 0, dp(10));
+        card.addView(spaced(button("Update now", false, v -> {
+            status.setTextColor(MUTED);
+            status.setText("Downloading the newest cheat sheet…");
+            new Thread(() -> {
+                final String error = CheatSheet.refresh(getApplicationContext());
+                runOnUiThread(() -> {
+                    if (error == null) render();
+                    else { status.setTextColor(WARN); status.setText("✗ " + error); }
+                });
+            }).start();
+        })));
+        card.addView(spaced(button("Add a word", true, v -> showAddWord())));
+        card.addView(status);
+        return card;
+    }
+
+    private void showAddWord() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(22), dp(8), dp(22), 0);
+        final EditText heard = new EditText(this);
+        heard.setHint("How it sounds (e.g. akidah, aqidah)");
+        final EditText meaning = new EditText(this);
+        meaning.setHint("Correct translation (e.g. العقيدة)");
+        meaning.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
+        box.addView(heard);
+        box.addView(meaning);
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("Add a word")
+                .setMessage("Saved on this phone and used in every mode. To add it for good, tell Claude and it goes into the cheat sheet on GitHub.")
+                .setView(box)
+                .setPositiveButton("Save", (d, w) -> {
+                    String h = heard.getText().toString().trim();
+                    String m = meaning.getText().toString().trim();
+                    if (h.isEmpty() || m.isEmpty()) return;
+                    CheatSheet.addMyWord(getApplicationContext(), h, m);
+                    render();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private static String capitalize(String s) {
+        return s.isEmpty() ? s : Character.toUpperCase(s.charAt(0)) + s.substring(1);
     }
 
     private android.os.Handler mainHandler;

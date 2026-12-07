@@ -239,6 +239,9 @@ public class LiveActivity extends AppCompatActivity {
         statusText.setOnClickListener(v -> refreshConnection());
         lagText.setOnClickListener(v -> refreshConnection());
 
+        // get the newest cheat sheet from GitHub in the background (the built-in copy works meanwhile)
+        new Thread(() -> CheatSheet.refresh(getApplicationContext())).start();
+
         updater = new UpdateChecker(this);
         if (savedInstanceState == null) updater.check(false);   // quietly look for a new version on GitHub
     }
@@ -635,7 +638,7 @@ public class LiveActivity extends AppCompatActivity {
     private String whisperPrompt() {
         StringBuilder sb = new StringBuilder();
         if (preset == Preset.KHUTBAH) {
-            sb.append(asset("islamic/whisper_hints.txt")).append(' ');
+            sb.append(asset("cheatsheet/whisper_khutbah.txt")).append(' ');
         }
         if (!lastOriginal.isEmpty()) {
             String last = lastOriginal.length() > 150 ? lastOriginal.substring(lastOriginal.length() - 150) : lastOriginal;
@@ -760,7 +763,7 @@ public class LiveActivity extends AppCompatActivity {
 
     private void translateOnline(final Line line) {
         final String context = recentOriginals(line, 3);
-        final String glossary = islamicGlossaryFor(line.original + "\n" + context);   // every session type, only the matching entries
+        final String glossary = CheatSheet.get(this).match(line.original + "\n" + context);   // every mode: only the matching lines
         final String source = englishName(line.language);
         final String targetName = englishName(target);
         final boolean khutbah = preset == Preset.KHUTBAH;
@@ -801,54 +804,6 @@ public class LiveActivity extends AppCompatActivity {
         }
         assetCache.put(path, text);
         return text;
-    }
-
-    private ArrayList<String[]> glossaryEntries;   // {section, line}
-
-    /**
-     * Picks from the Islamic cheat sheet only what matches this speech, so each request stays small
-     * (the free Groq plan limits how much text can be sent per minute).
-     * Terms (sections 1–2) are sent when their Malay or English word is heard;
-     * the standard Arabic phrases, verses and hadith (3–5) when Arabic is heard.
-     */
-    private String islamicGlossaryFor(String speech) {
-        if (glossaryEntries == null) {
-            glossaryEntries = new ArrayList<>();
-            int section = 0;
-            for (String l : asset("islamic/glossary.txt").split("\n")) {
-                String t = l.trim();
-                if (t.startsWith("## ")) {
-                    try { section = Integer.parseInt(t.substring(3, 4)); } catch (Exception ignored) {}
-                    continue;
-                }
-                if (t.isEmpty() || t.startsWith("#")) continue;
-                glossaryEntries.add(new String[]{String.valueOf(section), t});
-            }
-        }
-        String lower = " " + speech.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}' -]", " ") + " ";
-        boolean arabicHeard = speech.matches("(?s).*[\\u0600-\\u06FF].*")
-                || lower.matches("(?s).*\\b(allah|bismillah|alhamdulillah|subhanallah|inna|innallah|ya ayyuha|yaa ayyuha|taqwa|rasul|sallallahu|wa ?alaihi|astaghfirullah|ayat|surah|hadis|hadith|firman|sabda)\\b.*");
-        StringBuilder sb = new StringBuilder();
-        for (String[] e : glossaryEntries) {
-            int section = Integer.parseInt(e[0]);
-            if (section >= 3) {
-                if (arabicHeard) sb.append(e[1]).append('\n');
-                continue;
-            }
-            String[] cols = e[1].split("\\|");
-            boolean match = false;
-            for (int i = 0; i < cols.length - 1 && !match; i++) {   // Malay and English columns, not the Arabic one
-                for (String term : cols[i].split("/")) {
-                    String k = term.trim().toLowerCase(Locale.ROOT);
-                    if (k.length() >= 3 && lower.contains(" " + k + " ") || (k.length() >= 5 && lower.contains(k))) {
-                        match = true;
-                        break;
-                    }
-                }
-            }
-            if (match) sb.append(e[1]).append('\n');
-        }
-        return sb.toString().trim();
     }
 
     /** "ar" -> "Arabic". (CustomLocale.getDisplayLanguage(Locale) has a bug and always returns the given locale's name.) */

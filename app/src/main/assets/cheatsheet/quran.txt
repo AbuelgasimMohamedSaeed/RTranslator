@@ -1,0 +1,18 @@
+# TOPIC: Quran verses often quoted (write exactly like this)
+# HOW TO ADD A LINE
+#   words to listen for | the right translation
+# - Left side: the words as they are heard, in any language (Malay, English, Arabic or
+#   how Arabic sounds in Latin letters). Separate several with commas.
+# - Right side (after the last |): the exact text the translator must use.
+# - Lines starting with # are notes. Every mode of the app uses every file.
+
+ittaqullaha haqqa tuqatih, haqqa tuqatih, wa la tamutunna | يا أيها الذين آمنوا اتقوا الله حق تقاته ولا تموتن إلا وأنتم مسلمون (آل عمران 102)
+innallaha wa mala'ikatahu, yusalluna 'alan nabi | إن الله وملائكته يصلون على النبي يا أيها الذين آمنوا صلوا عليه وسلموا تسليمًا (الأحزاب 56)
+innallaha ya'muru bil 'adli, ya'muru bil adli wal ihsan | إن الله يأمر بالعدل والإحسان وإيتاء ذي القربى وينهى عن الفحشاء والمنكر والبغي يعظكم لعلكم تذكرون (النحل 90)
+man yattaqillah, yaj'al lahu makhraja | ومن يتق الله يجعل له مخرجًا ويرزقه من حيث لا يحتسب (الطلاق 2-3)
+inna akramakum 'indallahi atqakum | إن أكرمكم عند الله أتقاكم (الحجرات 13)
+ala bizikrillah, ala bidhikrillahi tatma'innul qulub | ألا بذكر الله تطمئن القلوب (الرعد 28)
+wa ma khalaqtul jinna wal insa | وما خلقت الجن والإنس إلا ليعبدون (الذاريات 56)
+qu anfusakum wa ahlikum | يا أيها الذين آمنوا قوا أنفسكم وأهليكم نارًا وقودها الناس والحجارة (التحريم 6)
+rabbana atina fid dunya hasanah | ربنا آتنا في الدنيا حسنة وفي الآخرة حسنة وقنا عذاب النار (البقرة 201)
+wal 'asr, wal asr, innal insana lafi khusr | والعصر إن الإنسان لفي خسر إلا الذين آمنوا وعملوا الصالحات وتواصوا بالحق وتواصوا بالصبر (العصر)

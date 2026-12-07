@@ -1,0 +1,15 @@
+# TOPIC: Hadith often quoted (write exactly like this)
+# HOW TO ADD A LINE
+#   words to listen for | the right translation
+# - Left side: the words as they are heard, in any language (Malay, English, Arabic or
+#   how Arabic sounds in Latin letters). Separate several with commas.
+# - Right side (after the last |): the exact text the translator must use.
+# - Lines starting with # are notes. Every mode of the app uses every file.
+
+innamal a'malu binniyat, actions are by intentions, setiap amalan bergantung pada niat | إنما الأعمال بالنيات وإنما لكل امرئ ما نوى
+la yu'minu ahadukum, none of you truly believes | لا يؤمن أحدكم حتى يحب لأخيه ما يحب لنفسه
+kullukum ra'in, each of you is a shepherd | كلكم راع وكلكم مسؤول عن رعيته
+khairukum man ta'allamal quran, the best of you are those who learn the Quran | خيركم من تعلم القرآن وعلمه
+ad-dinu an-nasihah, addinu nasihah, agama itu nasihat | الدين النصيحة
+min husni islamil mar'i | من حسن إسلام المرء تركه ما لا يعنيه
+talabul ilmi faridhatun, menuntut ilmu itu wajib, seeking knowledge is an obligation | طلب العلم فريضة على كل مسلم

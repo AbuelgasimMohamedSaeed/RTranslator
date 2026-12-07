@@ -1,0 +1,7 @@
+# Live Translator cheat sheet — the list of topic files.
+# To add a new topic: create a new .txt file in this folder and add its name below.
+islamic_terms.txt
+khutbah_phrases.txt
+quran.txt
+hadith.txt
+lecture_terms.txt

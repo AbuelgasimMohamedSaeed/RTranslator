@@ -179,7 +179,7 @@ public class OnlineEngine {
             system += " This is an Islamic Friday sermon (khutbah).";
         }
         if (glossary != null && !glossary.isEmpty()) {
-            system += "\n\nIslamic reference (use these exact terms and wordings only when the speech matches them; ignore it otherwise):\n" + glossary;
+            system += "\n\nCheat sheet — lines that match this speech (format: words heard | correct translation). Use these exact terms and wordings when they fit; the translation side is Arabic, so for other target languages use it as the meaning:\n" + glossary;
         }
         String user = (context == null || context.isEmpty() ? "" : "Previous lines (for context only, do not translate):\n" + context + "\n\n")
                 + "New piece (" + sourceLanguage + "):\n" + text;
