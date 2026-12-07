@@ -171,13 +171,15 @@ public class OnlineEngine {
                 + "The piece may be cut in the middle of a sentence; translate what is there naturally. "
                 + "The speech-recognition text may contain small mistakes; translate the most likely intended meaning. "
                 + "Keep names and numbers. If the piece already is in " + targetLanguage + ", return it unchanged. "
-                + "Always answer in " + targetLanguage + (targetLanguage.equalsIgnoreCase("Arabic") ? " (Modern Standard Arabic, Arabic script)" : "") + ", never in the source language or English.";
+                + "Always answer in " + targetLanguage + (targetLanguage.equalsIgnoreCase("Arabic") ? " (Modern Standard Arabic, Arabic script)" : "") + ", never in the source language" + (targetLanguage.equalsIgnoreCase("English") ? "" : " or English") + ".";
+        // Islamic content can come up in any session (khutbah, lectures, talks)
+        system += " If the speech quotes the Quran, a hadith or a du'a, write it in its correct, well-known Arabic wording, "
+                + "and use the correct Islamic terms in " + targetLanguage + ".";
         if (khutbah) {
-            system += " This is an Islamic Friday sermon (khutbah). Use correct Islamic terms in "
-                    + targetLanguage + ". If the piece quotes a Quran verse, hadith or du'a, write it in its correct, well-known Arabic wording.";
-            if (glossary != null && !glossary.isEmpty()) {
-                system += "\n\nKhutbah reference (use these exact Arabic terms and wordings when they fit):\n" + glossary;
-            }
+            system += " This is an Islamic Friday sermon (khutbah).";
+        }
+        if (glossary != null && !glossary.isEmpty()) {
+            system += "\n\nIslamic reference (use these exact terms and wordings only when the speech matches them; ignore it otherwise):\n" + glossary;
         }
         String user = (context == null || context.isEmpty() ? "" : "Previous lines (for context only, do not translate):\n" + context + "\n\n")
                 + "New piece (" + sourceLanguage + "):\n" + text;
