@@ -183,6 +183,22 @@ public class LiveSetupActivity extends AppCompatActivity {
         test.addView(button("Test Malay → Arabic", false, v -> runTest(result)));
         content.addView(test);
 
+        // ---- Battery ----
+        final android.content.SharedPreferences lp = getSharedPreferences("live_translator", MODE_PRIVATE);
+        final boolean dim = lp.getBoolean("dimWhileListening", true);
+        LinearLayout battery = card();
+        battery.addView(title("Battery"));
+        TextView dimState = text(dim ? "✓  Dim the screen while listening: on" : "○  Dim the screen while listening: off", 16, dim ? GOOD : MUTED, false);
+        dimState.setPadding(0, dp(6), 0, dp(6));
+        battery.addView(dimState);
+        battery.addView(note("After 30 seconds without touching, the screen dims to save battery. Tap anywhere and it's bright again. "
+                + "Online mode also uses less battery than offline, because the heavy work runs on Groq instead of your phone."));
+        battery.addView(button(dim ? "Turn dimming off" : "Turn dimming on", false, v -> {
+            lp.edit().putBoolean("dimWhileListening", !dim).apply();
+            render();
+        }));
+        content.addView(battery);
+
         // ---- 3. Advanced ----
         LinearLayout adv = card();
         adv.addView(title("Advanced settings"));

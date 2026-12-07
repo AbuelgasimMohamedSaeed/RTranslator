@@ -378,6 +378,7 @@ public class LiveActivity extends AppCompatActivity {
         pauseButton.setVisibility(View.VISIBLE);
         pauseButton.setImageResource(R.drawable.ic_lt_pause);
         startPulse(true);
+        scheduleDim();
         emptyHint.setText("Listening…\nThe first line appears a few seconds after the speaker starts.");
         emptyHint.setVisibility(View.VISIBLE);
         setStatus(listeningLabel(), 0xFF2ECC71);
@@ -400,6 +401,7 @@ public class LiveActivity extends AppCompatActivity {
         startButton.setBackgroundResource(R.drawable.live_start_bg);
         pauseButton.setVisibility(View.INVISIBLE);
         startPulse(false);
+        undim();
         if (lines.isEmpty()) {
             emptyHint.setText("Nothing was heard. Move the phone closer to the speaker and try again.");
             emptyHint.setVisibility(View.VISIBLE);
@@ -421,12 +423,14 @@ public class LiveActivity extends AppCompatActivity {
             recorder.stop();
             pauseButton.setImageResource(R.drawable.ic_lt_play);
             startPulse(false);
+            undim();
             setStatus("Paused", 0xFFE0A100);
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         } else {
             recorder.start();
             pauseButton.setImageResource(R.drawable.ic_lt_pause);
             startPulse(true);
+            scheduleDim();
             setStatus(listeningLabel(), 0xFF2ECC71);
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
@@ -446,6 +450,12 @@ public class LiveActivity extends AppCompatActivity {
 
     // Called on the recorder's thread every time a piece of speech is complete.
     private final Recorder.Callback voiceCallback = new Recorder.SimpleCallback() {
+        @Override
+        public void onVoiceStart() {
+            super.onVoiceStart();
+            main.post(() -> breatheOnce());
+        }
+
         @Override
         public void onVoice(@NonNull float[] data, int size) {
             super.onVoice(data, size);
@@ -578,21 +588,60 @@ public class LiveActivity extends AppCompatActivity {
 
     /** Gentle gold pulse around the Stop button while listening. */
     private void startPulse(boolean on) {
+        // battery: no endless animation; a faint still ring while listening, one soft breath when speech starts
         if (pulse != null) { pulse.cancel(); pulse = null; }
-        startHalo.setAlpha(0f);
         startHalo.setScaleX(1f);
         startHalo.setScaleY(1f);
-        if (!on) return;
-        android.animation.ObjectAnimator sx = android.animation.ObjectAnimator.ofFloat(startHalo, "scaleX", 1f, 1.32f);
-        android.animation.ObjectAnimator sy = android.animation.ObjectAnimator.ofFloat(startHalo, "scaleY", 1f, 1.32f);
-        android.animation.ObjectAnimator a = android.animation.ObjectAnimator.ofFloat(startHalo, "alpha", 0.55f, 0f);
-        for (android.animation.ObjectAnimator o : new android.animation.ObjectAnimator[]{sx, sy, a}) {
-            o.setRepeatCount(android.animation.ValueAnimator.INFINITE);
-            o.setDuration(1600);
-        }
+        startHalo.setAlpha(on ? 0.25f : 0f);
+    }
+
+    private void breatheOnce() {
+        if (!listening || paused || pulse != null) return;
+        android.animation.ObjectAnimator sx = android.animation.ObjectAnimator.ofFloat(startHalo, "scaleX", 1f, 1.3f, 1f);
+        android.animation.ObjectAnimator sy = android.animation.ObjectAnimator.ofFloat(startHalo, "scaleY", 1f, 1.3f, 1f);
+        android.animation.ObjectAnimator a = android.animation.ObjectAnimator.ofFloat(startHalo, "alpha", 0.25f, 0.55f, 0.25f);
         pulse = new android.animation.AnimatorSet();
         pulse.playTogether(sx, sy, a);
+        pulse.setDuration(1200);
+        pulse.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(android.animation.Animator animation) { pulse = null; }
+        });
         pulse.start();
+    }
+
+    // ---- battery: dim the screen while listening, any touch brings it back
+    private static final long DIM_AFTER_MILLIS = 30000;
+    private boolean dimmed = false;
+    private final Runnable dimTask = () -> {
+        if (!listening || paused || !prefs().getBoolean("dimWhileListening", true)) return;
+        WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.screenBrightness = 0.12f;
+        getWindow().setAttributes(lp);
+        dimmed = true;
+    };
+
+    private void scheduleDim() {
+        main.removeCallbacks(dimTask);
+        if (listening && !paused) main.postDelayed(dimTask, DIM_AFTER_MILLIS);
+    }
+
+    private void undim() {
+        main.removeCallbacks(dimTask);
+        if (dimmed) {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+            getWindow().setAttributes(lp);
+            dimmed = false;
+        }
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent ev) {
+        if (ev.getAction() == android.view.MotionEvent.ACTION_DOWN) {
+            undim();
+            scheduleDim();
+        }
+        return super.dispatchTouchEvent(ev);
     }
 
     /** Asks for the Groq key in one step: paste, it tests, switches online on, and starts listening. */
