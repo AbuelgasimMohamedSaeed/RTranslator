@@ -215,7 +215,7 @@ public class UpdateChecker {
     }
 
     private boolean canInstall() {
-        return Build.VERSION.SDK_INT < Build.VERSION_CODES.O || activity.getPackageManager().canRequestPackageInstalls();
+        return activity.getPackageManager().canRequestPackageInstalls();
     }
 
     private void install() {

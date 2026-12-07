@@ -103,6 +103,7 @@ public class SessionActivity extends AppCompatActivity {
         root.addView(copyBar);
 
         setContentView(root);
+        getWindow().setBackgroundDrawable(null);   // the screen paints its own background
     }
 
     /** Three dots, top right: Copy, Share, Download, then Delete in red. */

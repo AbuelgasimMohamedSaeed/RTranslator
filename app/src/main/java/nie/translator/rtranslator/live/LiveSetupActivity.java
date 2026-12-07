@@ -62,6 +62,7 @@ public class LiveSetupActivity extends AppCompatActivity {
         content.setPadding(dp(20), dp(16), dp(20), dp(32));
         scroll.addView(content);
         setContentView(scroll);
+        getWindow().setBackgroundDrawable(null);   // the screen paints its own background
     }
 
     @Override

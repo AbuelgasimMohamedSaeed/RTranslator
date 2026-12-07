@@ -199,6 +199,7 @@ public class LiveActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_live);
+        getWindow().setBackgroundDrawable(null);   // the screen paints its own background
         global = (Global) getApplication();
 
         modeButton = findViewById(R.id.live_mode_button);

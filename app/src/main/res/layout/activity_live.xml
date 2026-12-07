@@ -198,7 +198,7 @@
                 android:letterSpacing="0.08"
                 android:text="ORIGINAL"
                 android:textColor="#6E7690"
-                android:textSize="10sp" />
+                android:textSize="11sp" />
 
             <TextView
                 android:id="@+id/live_original_preview"

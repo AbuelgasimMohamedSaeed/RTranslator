@@ -230,6 +230,7 @@ public final class Ui {
     }
 
     /** A card in a sheet that feels like a real button: depth at the bottom, presses in, small vibration. */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")   // the touch listener only animates; the click is handled by setOnClickListener
     public static LinearLayout pressCard(Context c, int iconRes, String title, String subtitle, boolean selected, Runnable action) {
         LinearLayout card = new LinearLayout(c);
         card.setGravity(Gravity.CENTER_VERTICAL);

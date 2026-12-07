@@ -122,6 +122,7 @@ public class HistoryActivity extends AppCompatActivity {
         root.addView(listBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
         setContentView(root);
+        getWindow().setBackgroundDrawable(null);   // the screen paints its own background
     }
 
     @Override
