@@ -36,7 +36,7 @@ public class ReferenceIndex {
     private static final long ENTRY_MASK = (1L << ENTRY_BITS) - 1;
     private static final int COMMON_LIMIT = 40;               // a 3-word piece found in more texts than this says nothing
     private static final int MIN_HITS = 3;                    // at least 3 pieces in a row ≈ 5 words in order
-    private static final int MAX_RESULTS = 2;
+    private static final int MAX_RESULTS = 3;
 
     private static volatile ReferenceIndex instance;
     private static volatile boolean loading = false;
@@ -121,31 +121,39 @@ public class ReferenceIndex {
     // ------------------------------------------------------------------ matching
 
     private String find(String speech) {
+        if (speech == null) return "";
         String[] w = words(speech);
         if (w.length < 4) return "";
         int pieces = w.length - 2;
-        HashMap<Integer, Integer> hits = new HashMap<>();
-        HashMap<Integer, Integer> firstPiece = new HashMap<>();
+        // which pieces are too common to mean anything (e.g. "قال رسول الله"): they neither count nor break a run
+        boolean[] common = new boolean[pieces];
+        HashMap<Integer, int[]> runs = new HashMap<>();   // entry -> {last piece hit, current run, best run, hits}
         for (int i = 0; i < pieces; i++) {
             long h = shingle(w[i], w[i + 1], w[i + 2]);
             int from = lowerBound(h << ENTRY_BITS);
             int to = lowerBound((h + 1) << ENTRY_BITS);
-            if (to - from == 0 || to - from > COMMON_LIMIT) continue;
+            if (to - from > COMMON_LIMIT) { common[i] = true; continue; }
             for (int k = from; k < to; k++) {
                 int e = (int) (index[k] & ENTRY_MASK);
-                Integer c = hits.get(e);
-                hits.put(e, c == null ? 1 : c + 1);
-                if (!firstPiece.containsKey(e)) firstPiece.put(e, i);
+                int[] r = runs.get(e);
+                if (r == null) { runs.put(e, new int[]{i, 1, 1, 1}); continue; }
+                boolean continues = true;
+                for (int g = r[0] + 1; g < i; g++) if (!common[g]) { continues = false; break; }
+                r[1] = continues ? r[1] + 1 : 1;
+                r[2] = Math.max(r[2], r[1]);
+                r[3]++;
+                r[0] = i;
             }
         }
-        // strict: several pieces in a row, and a real share of what was said
-        int needed = Math.max(MIN_HITS, (int) Math.ceil(pieces * 0.4));
+        // strict: at least 3 pieces in a row ≈ 5 words heard in the same order as the text,
+        // or a short text (like "الحمد لله رب العالمين") heard completely
         ArrayList<int[]> strong = new ArrayList<>();
-        for (Map.Entry<Integer, Integer> m : hits.entrySet()) {
-            int e = m.getKey(), count = m.getValue();
+        for (Map.Entry<Integer, int[]> m : runs.entrySet()) {
+            int e = m.getKey();
+            int[] r = m.getValue();
             int textPieces = Math.max(1, words(texts[e]).length - 2);
-            boolean wholeShortText = textPieces <= MIN_HITS && count >= textPieces && textPieces >= 2;
-            if (count >= needed || wholeShortText) strong.add(new int[]{e, count});
+            boolean wholeShortText = textPieces < MIN_HITS && r[2] >= textPieces && textPieces >= 2;
+            if (r[2] >= MIN_HITS || wholeShortText) strong.add(new int[]{e, r[2] * 100 + r[3]});
         }
         if (strong.isEmpty()) return "";
         strong.sort((a, b) -> b[1] - a[1]);
@@ -162,7 +170,10 @@ public class ReferenceIndex {
         String[] raw = text.split(" ");
         if (raw.length <= 40) return text;
         String[] norm = new String[raw.length];
-        for (int i = 0; i < raw.length; i++) norm[i] = CheatSheet.normalizeArabic(raw[i]);
+        for (int i = 0; i < raw.length; i++) {
+            String[] w = words(raw[i]);   // same cleaning as the index (vowel marks, "wa-", punctuation)
+            norm[i] = w.length > 0 ? w[0] : "";
+        }
         HashSet<String> heardSet = new HashSet<>(Arrays.asList(heard));
         int best = -1, bestScore = 0;
         for (int i = 0; i < raw.length; i++) {

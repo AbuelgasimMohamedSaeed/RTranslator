@@ -13,13 +13,11 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
-import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -150,13 +148,6 @@ public class SessionActivity extends AppCompatActivity {
     private void refreshCopyBar() {
         copyBar.setVisibility(picked.isEmpty() ? View.GONE : View.VISIBLE);
         copyLabel.setText(picked.size() + (picked.size() == 1 ? " line selected" : " lines selected"));
-    }
-
-    private View spaced(View v) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = dp(8);
-        v.setLayoutParams(lp);
-        return v;
     }
 
     private int dp(int v) {

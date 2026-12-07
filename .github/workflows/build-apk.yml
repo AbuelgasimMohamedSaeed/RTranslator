@@ -47,6 +47,28 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease --stacktrace --no-daemon
 
+      - name: Code scan (Android Lint) of Live Translator's own code
+        continue-on-error: true
+        run: |
+          ./gradlew lintRelease --no-daemon --continue > /dev/null 2>&1 || true
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          files = glob.glob('app/build/reports/lint-results-release.xml') + glob.glob('app/build/intermediates/lint_intermediate_text_report/**/*.xml', recursive=True)
+          if not files:
+              print('no lint report found'); raise SystemExit
+          root = ET.parse(files[0]).getroot()
+          ours = ('/live/', 'activity_live', 'live_', 'ic_lt_', 'ic_live', 'cheatsheet', 'reference/', 'AndroidManifest', 'filepaths', 'build.gradle')
+          n = 0
+          for issue in root.iter('issue'):
+              for loc in issue.iter('location'):
+                  f = loc.get('file', '')
+                  if any(o in f for o in ours):
+                      n += 1
+                      print(f"LINT {issue.get('severity')} {issue.get('id')}: {f.split('/app/')[-1]}:{loc.get('line')} {issue.get('message')}")
+                      break
+          print(f'LINT TOTAL (our code): {n}')
+          PY
+
       - name: Rename APK
         run: |
           mkdir -p out

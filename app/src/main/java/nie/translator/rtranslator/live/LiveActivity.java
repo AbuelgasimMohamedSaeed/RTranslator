@@ -12,7 +12,6 @@
 package nie.translator.rtranslator.live;
 
 import android.Manifest;
-import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
@@ -20,24 +19,16 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.content.ContentValues;
-import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
-import android.provider.MediaStore;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.Menu;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
-import android.widget.PopupMenu;
-import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -53,10 +44,8 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import java.io.File;
 import java.io.FileOutputStream;
-import java.io.FileInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
@@ -69,10 +58,8 @@ import java.util.Locale;
 import nie.translator.rtranslator.Global;
 import nie.translator.rtranslator.LoadingActivity;
 import nie.translator.rtranslator.R;
-import nie.translator.rtranslator.settings.SettingsActivity;
 import nie.translator.rtranslator.tools.CustomLocale;
 import nie.translator.rtranslator.tools.ErrorCodes;
-import nie.translator.rtranslator.voice_translation.VoiceTranslationActivity;
 import nie.translator.rtranslator.voice_translation.neural_networks.NeuralNetworkApiResult;
 import nie.translator.rtranslator.voice_translation.neural_networks.translation.Translator;
 import nie.translator.rtranslator.voice_translation.neural_networks.voice.Recognizer;
@@ -170,8 +157,19 @@ public class LiveActivity extends AppCompatActivity {
     // online mode: one worker for speech, one for translation, so results stay in order
     private final java.util.concurrent.ExecutorService speechWorker = java.util.concurrent.Executors.newSingleThreadExecutor();
     private final java.util.concurrent.ExecutorService translateWorker = java.util.concurrent.Executors.newSingleThreadExecutor();
-    private boolean lastPieceOnline = false;
     private boolean skipOnlineOffer = false;
+    private volatile boolean destroyed = false;
+
+    /** Runs work in the background unless the screen is closing (avoids a crash on a stopped worker). */
+    private boolean runInBackground(java.util.concurrent.ExecutorService worker, Runnable work) {
+        if (destroyed || worker.isShutdown()) return false;
+        try {
+            worker.execute(work);
+            return true;
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            return false;
+        }
+    }
 
     private class Line {
         final String original;
@@ -263,7 +261,7 @@ public class LiveActivity extends AppCompatActivity {
         super.onResume();
         if (updater != null) updater.onResume();
         if (modeButton != null) refreshTopBar();   // online mode may have been switched on in Setup
-        if (statusText != null && !listening) refreshConnection();
+        if (connBox != null && !listening) quickConnectionState();
         recognizer = global.getSpeechRecognizer();
         translator = global.getTranslator();
         if (recognizer == null || translator == null) {
@@ -311,9 +309,11 @@ public class LiveActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        destroyed = true;
+        if (listening) stopListening();
+        main.removeCallbacksAndMessages(null);   // nothing scheduled may run after the screen is gone
         speechWorker.shutdownNow();
         translateWorker.shutdownNow();
-        if (listening) stopListening();
         if (recorder != null) {
             recorder.destroy();
             recorder = null;
@@ -534,11 +534,21 @@ public class LiveActivity extends AppCompatActivity {
     }
 
     private void recognizeOffline(Piece p) {
-        lastPieceOnline = false;
         if (p.langs.size() >= 2) {
             recognizer.recognize(p.audio, 1, p.langs.get(0).getCode(), p.langs.get(1).getCode());
         } else {
             recognizer.recognize(p.audio, 1, p.langs.get(0).getCode());
+        }
+    }
+
+    /** Cheap check (no network request): key saved + phone has internet. Tapping the light does the full check. */
+    private void quickConnectionState() {
+        if (OnlineEngine.getKey(this).isEmpty()) {
+            setConn(CONN_OFF, "Offline · tap");
+        } else if (OnlineEngine.usable(this)) {
+            setConn(CONN_ON, "Online");
+        } else {
+            setConn(CONN_OFF, OnlineEngine.isEnabled(this) ? "Offline · tap" : "Offline");
         }
     }
 
@@ -715,12 +725,11 @@ public class LiveActivity extends AppCompatActivity {
         final String prompt = whisperPrompt();
         // "Any language" = let Whisper detect it; one fixed language = tell Whisper (more accurate)
         final String fixedLanguage = !anyLanguage() && expected.size() == 1 ? expected.get(0).getCode() : null;
-        speechWorker.execute(() -> {
+        runInBackground(speechWorker, () -> {
             try {
                 final OnlineEngine.Transcript t = OnlineEngine.transcribe(this, p.audio, prompt, fixedLanguage);
                 main.post(() -> {
-                    if (pieceInWhisper != p) return;   // timed out or session stopped
-                    lastPieceOnline = true;
+                    if (destroyed || pieceInWhisper != p) return;   // timed out, session stopped or screen closed
                     long capturedAt = takePending();
                     if (t.text.isEmpty()) return;
                     // in near-silence Whisper sometimes repeats its hint text back: ignore that
@@ -877,7 +886,7 @@ public class LiveActivity extends AppCompatActivity {
         final String references = ReferenceIndex.match(line.original);                          // Quran/hadith, strict match only
         if (!references.isEmpty()) line.reference = references.substring(0, Math.max(0, references.indexOf(" |")));
         if (line.spellCheck) {
-            translateWorker.execute(() -> {
+            runInBackground(translateWorker, () -> {
                 String fixed;
                 try {
                     fixed = OnlineEngine.correctSpelling(this, line.original, references);
@@ -897,7 +906,7 @@ public class LiveActivity extends AppCompatActivity {
         final String source = englishName(line.language);
         final String targetName = englishName(target);
         final boolean khutbah = preset == Preset.KHUTBAH;
-        translateWorker.execute(() -> {
+        runInBackground(translateWorker, () -> {
             try {
                 final String out = OnlineEngine.translate(this, line.original, source, targetName, context, khutbah, glossary, references);
                 main.post(() -> {
@@ -1028,7 +1037,7 @@ public class LiveActivity extends AppCompatActivity {
 
     private void exportFinished(File file) {
         pendingExport = null;
-        boolean exported = file != null && exportToDownloads(file);
+        boolean exported = file != null && SessionStore.exportToDownloads(this, file);
         setStatus(exported ? "Saved to Downloads › LiveTranslator" : "Saved — open ☰ to see it", 0xFF5C6678);
     }
 
@@ -1076,10 +1085,6 @@ public class LiveActivity extends AppCompatActivity {
     // =====================================================================================
     // Menus
     // =====================================================================================
-
-    private void showModeMenu() {
-        showTypeSheet();
-    }
 
     private static int presetIcon(Preset p) {
         switch (p) {
@@ -1255,39 +1260,6 @@ public class LiveActivity extends AppCompatActivity {
         return row;
     }
 
-    private void pickExpectedLanguages() {
-        final ArrayList<CustomLocale> all = sorted(Recognizer.getSupportedLanguages(this));
-        final String[] names = names(all);
-        final boolean[] checked = new boolean[all.size()];
-        for (int i = 0; i < all.size(); i++) checked[i] = CustomLocale.containsLanguage(expected, all.get(i));
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Languages the speaker uses")
-                .setMultiChoiceItems(names, checked, (d, which, isChecked) -> {
-                    int count = 0;
-                    for (boolean b : checked) if (b) count++;
-                    if (isChecked && count > 2) {
-                        checked[which] = false;
-                        ((AlertDialog) d).getListView().setItemChecked(which, false);
-                        Toast.makeText(this, "Pick at most 2 — accuracy drops with more", Toast.LENGTH_SHORT).show();
-                    }
-                })
-                .setPositiveButton("Save", (d, w) -> {
-                    ArrayList<CustomLocale> picked = new ArrayList<>();
-                    for (int i = 0; i < all.size(); i++) if (checked[i]) picked.add(all.get(i));
-                    if (picked.isEmpty()) {
-                        Toast.makeText(this, "Pick at least one language", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    expected = picked;
-                    saveLanguages();
-                    refreshTopBar();
-                    refreshSetupBanner();
-                })
-                .setNegativeButton("Cancel", null)
-                .create();
-        dialog.show();
-    }
-
     private void pickTargetLanguage() {
         final ArrayList<CustomLocale> online = sorted(Recognizer.getSupportedLanguages(this));
         final ArrayList<CustomLocale> all = OnlineEngine.isEnabled(this) ? online : sorted(global.getLanguages(Global.RTranslatorMode.WALKIE_TALKIE_MODE, true));
@@ -1427,129 +1399,6 @@ public class LiveActivity extends AppCompatActivity {
             Log.e(TAG, "could not save session", e);
         }
     }
-
-    /** Copies a session .txt into the phone's Downloads/LiveTranslator folder, so it can be attached anywhere. */
-    private boolean exportToDownloads(File file) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false;
-        try {
-            ContentValues values = new ContentValues();
-            values.put(MediaStore.MediaColumns.DISPLAY_NAME, "LiveTranslator_" + file.getName());
-            values.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
-            values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/LiveTranslator");
-            Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-            if (uri == null) return false;
-            try (OutputStream out = getContentResolver().openOutputStream(uri)) {
-                if (out == null) return false;
-                out.write(readFile(file).getBytes(StandardCharsets.UTF_8));
-            }
-            return true;
-        } catch (Exception e) {
-            Log.e(TAG, "could not export session", e);
-            return false;
-        }
-    }
-
-    private static String readFile(File file) {
-        try (FileInputStream in = new FileInputStream(file); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            byte[] buffer = new byte[8192];
-            int n;
-            while ((n = in.read(buffer)) > 0) out.write(buffer, 0, n);
-            return out.toString("UTF-8");
-        } catch (IOException e) {
-            return "";
-        }
-    }
-
-    private void showSessions() {
-        File[] files = sessionsDir().listFiles();
-        final ArrayList<File> list = new ArrayList<>();
-        if (files != null) list.addAll(Arrays.asList(files));
-        Collections.sort(list, (a, b) -> b.getName().compareTo(a.getName()));   // newest first
-        if (list.isEmpty()) {
-            new AlertDialog.Builder(this).setTitle("Saved sessions")
-                    .setMessage("No sessions yet. Every session is saved automatically, and a .txt copy goes to Downloads › LiveTranslator when you tap Stop.")
-                    .setPositiveButton("OK", null).show();
-            return;
-        }
-        String[] names = new String[list.size()];
-        SimpleDateFormat in = new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US);
-        SimpleDateFormat outFmt = new SimpleDateFormat("EEE d MMM, h:mm a", Locale.US);
-        for (int i = 0; i < list.size(); i++) {
-            String name = list.get(i).getName();
-            String label = name;
-            try {
-                Date date = in.parse(name.substring(0, 19));
-                label = outFmt.format(date) + "  ·  " + presetTitleFromFileName(name);
-            } catch (Exception ignored) {}
-            names[i] = label;
-        }
-        new AlertDialog.Builder(this)
-                .setTitle("Saved sessions")
-                .setItems(names, (d, which) -> showSessionActions(list.get(which), names[which]))
-                .setPositiveButton("Close", null)
-                .show();
-    }
-
-    private static String presetTitleFromFileName(String name) {
-        for (Preset p : Preset.values()) {
-            if (name.contains("_" + p.name().toLowerCase(Locale.US) + ".")) return p.title;
-        }
-        return "Session";
-    }
-
-    private void showSessionActions(File file, String title) {
-        new AlertDialog.Builder(this)
-                .setTitle(title)
-                .setItems(new String[]{"Read", "Share", "Copy all", "Save .txt to Downloads", "Delete"}, (d, which) -> {
-                    String text = readFile(file);
-                    switch (which) {
-                        case 0: {
-                            TextView view = new TextView(this);
-                            view.setText(text);
-                            view.setTextIsSelectable(true);
-                            view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-                            view.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
-                            view.setPadding(dp(20), dp(12), dp(20), dp(12));
-                            ScrollView scroll = new ScrollView(this);
-                            scroll.addView(view);
-                            new AlertDialog.Builder(this).setTitle(title).setView(scroll)
-                                    .setPositiveButton("Close", null).show();
-                            break;
-                        }
-                        case 1: {
-                            Intent share = new Intent(Intent.ACTION_SEND);
-                            share.setType("text/plain");
-                            share.putExtra(Intent.EXTRA_SUBJECT, "Live Translator — " + title);
-                            share.putExtra(Intent.EXTRA_TEXT, text);
-                            startActivity(Intent.createChooser(share, "Share session"));
-                            break;
-                        }
-                        case 2: {
-                            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Live Translator", text));
-                            Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
-                            break;
-                        }
-                        case 3: {
-                            boolean ok = exportToDownloads(file);
-                            Toast.makeText(this, ok ? "Saved in Downloads › LiveTranslator" : "Couldn't save to Downloads", Toast.LENGTH_LONG).show();
-                            break;
-                        }
-                        case 4: {
-                            new AlertDialog.Builder(this).setTitle("Delete this session?")
-                                    .setMessage(title + "\n\nThis can't be undone.")
-                                    .setPositiveButton("Delete", (d2, w2) -> {
-                                        file.delete();
-                                        Toast.makeText(this, "Deleted", Toast.LENGTH_SHORT).show();
-                                    })
-                                    .setNegativeButton("Cancel", null).show();
-                            break;
-                        }
-                    }
-                })
-                .show();
-    }
-
     // =====================================================================================
     // Settings & helpers
     // =====================================================================================

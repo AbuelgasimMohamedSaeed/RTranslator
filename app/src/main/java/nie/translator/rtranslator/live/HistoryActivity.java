@@ -23,7 +23,6 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
-import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -128,10 +127,26 @@ public class HistoryActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        all.clear();
-        all.addAll(SessionStore.all(this));
-        selected.retainAll(all);
-        filter();
+        reload();
+    }
+
+    private void reload() {
+        // reading many long sessions can take a moment: do it in the background so the screen never freezes
+        final android.content.Context app = getApplicationContext();
+        new Thread(() -> {
+            final ArrayList<SessionStore.Session> loaded = SessionStore.all(app);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                // keep the selection for sessions that still exist (matched by file)
+                HashSet<String> keep = new HashSet<>();
+                for (SessionStore.Session s : selected) keep.add(s.file.getAbsolutePath());
+                all.clear();
+                all.addAll(loaded);
+                selected.clear();
+                for (SessionStore.Session s : all) if (keep.contains(s.file.getAbsolutePath())) selected.add(s);
+                filter();
+            });
+        }).start();
     }
 
     @Override
@@ -194,7 +209,7 @@ public class HistoryActivity extends AppCompatActivity {
             int n = SessionStore.delete(list);
             Toast.makeText(this, "Deleted " + n, Toast.LENGTH_SHORT).show();
             selected.clear();
-            onResume();
+            reload();
         });
     }
 
