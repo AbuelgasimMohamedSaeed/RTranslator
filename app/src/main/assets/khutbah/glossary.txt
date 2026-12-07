@@ -1,0 +1,67 @@
+# Live Translator — khutbah data.
+# Given to the online translator with every piece of a khutbah, so it uses the right Arabic.
+# Format: Malay term = Arabic. Lines starting with # are notes. Add more lines any time.
+
+## Malay khutbah terms
+sidang Jumaat yang dirahmati Allah = أيها المصلون الكرام رحمكم الله
+sidang Jumaat sekalian = معاشر المسلمين
+muslimin dan muslimat = المسلمون والمسلمات
+marilah kita bertakwa kepada Allah = اتقوا الله
+melaksanakan segala perintah-Nya dan meninggalkan segala larangan-Nya = بفعل أوامره واجتناب نواهيه
+Allah SWT = الله سبحانه وتعالى
+Rasulullah SAW = رسول الله ﷺ
+Nabi Muhammad SAW = النبي محمد ﷺ
+para sahabat = الصحابة رضي الله عنهم
+akidah = العقيدة
+takwa = التقوى
+iman = الإيمان
+akhlak = الأخلاق
+ibadah = العبادة
+syariat = الشريعة
+solat = الصلاة
+solat berjemaah = صلاة الجماعة
+zakat = الزكاة
+puasa = الصيام
+sedekah = الصدقة
+zikir / berzikir = الذكر / ذكر الله
+doa = الدعاء
+ummah = الأمة
+jemaah = المصلون
+pahala = الأجر والثواب
+dosa = الذنوب
+syurga = الجنة
+neraka = النار
+hari akhirat = الآخرة
+hari kiamat = يوم القيامة
+dunia = الدنيا
+halal = الحلال
+haram = الحرام
+ikhlas = الإخلاص
+sabar = الصبر
+syukur = الشكر
+taubat = التوبة
+hidayah = الهداية
+fitnah = الفتنة
+amanah = الأمانة
+ilmu = العلم
+tarbiah / pendidikan = التربية
+ibu bapa = الوالدان
+anak-anak = الأبناء
+keluarga = الأسرة
+rezeki = الرزق
+nikmat = النعمة
+maksiat = المعاصي
+umat Islam = الأمة الإسلامية
+
+## Standard khutbah Arabic — if the speaker says any of these (even misheard), write them exactly like this
+إن الحمد لله نحمده ونستعينه ونستغفره
+أشهد أن لا إله إلا الله وحده لا شريك له، وأشهد أن محمدًا عبده ورسوله
+اللهم صل وسلم وبارك على سيدنا محمد وعلى آله وصحبه أجمعين
+أما بعد، فيا عباد الله، أوصيكم ونفسي بتقوى الله فقد فاز المتقون
+يا أيها الذين آمنوا اتقوا الله حق تقاته ولا تموتن إلا وأنتم مسلمون
+أعوذ بالله من الشيطان الرجيم، بسم الله الرحمن الرحيم
+إن الله وملائكته يصلون على النبي يا أيها الذين آمنوا صلوا عليه وسلموا تسليمًا
+إن الله يأمر بالعدل والإحسان وإيتاء ذي القربى وينهى عن الفحشاء والمنكر والبغي يعظكم لعلكم تذكرون
+فاذكروا الله العظيم يذكركم، واشكروه على نعمه يزدكم، ولذكر الله أكبر، والله يعلم ما تصنعون
+بارك الله لي ولكم في القرآن العظيم، ونفعني وإياكم بما فيه من الآيات والذكر الحكيم
+أقول قولي هذا وأستغفر الله العظيم لي ولكم ولسائر المسلمين فاستغفروه إنه هو الغفور الرحيم

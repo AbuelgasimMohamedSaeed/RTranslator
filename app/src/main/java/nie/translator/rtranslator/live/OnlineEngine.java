@@ -144,8 +144,9 @@ public class OnlineEngine {
         if (segments != null) {
             for (int i = 0; i < segments.length(); i++) {
                 JSONObject s = segments.getJSONObject(i);
-                if (s.optDouble("no_speech_prob", 0) > 0.6) continue;
-                if (s.optDouble("avg_logprob", 0) < -1.0) continue;
+                // Whisper's own rule: drop only when it's both probably silence AND low confidence
+                // (dropping on either one alone was losing real sentences)
+                if (s.optDouble("no_speech_prob", 0) > 0.6 && s.optDouble("avg_logprob", 0) < -1.0) continue;
                 String t = s.optString("text", "").trim();
                 if (t.isEmpty()) continue;
                 if (text.length() > 0) text.append(' ');
@@ -164,7 +165,7 @@ public class OnlineEngine {
      * Call from a background thread.
      */
     public static String translate(Context c, String text, String sourceLanguage, String targetLanguage,
-                                   String context, boolean khutbah) throws Exception {
+                                   String context, boolean khutbah, String glossary) throws Exception {
         String system = "You translate live speech into " + targetLanguage + ", one short piece at a time, for subtitles. "
                 + "Output ONLY the " + targetLanguage + " translation of the new piece: no notes, no quotes, no explanations. "
                 + "The piece may be cut in the middle of a sentence; translate what is there naturally. "
@@ -174,6 +175,9 @@ public class OnlineEngine {
         if (khutbah) {
             system += " This is an Islamic Friday sermon (khutbah). Use correct Islamic terms in "
                     + targetLanguage + ". If the piece quotes a Quran verse, hadith or du'a, write it in its correct, well-known Arabic wording.";
+            if (glossary != null && !glossary.isEmpty()) {
+                system += "\n\nKhutbah reference (use these exact Arabic terms and wordings when they fit):\n" + glossary;
+            }
         }
         String user = (context == null || context.isEmpty() ? "" : "Previous lines (for context only, do not translate):\n" + context + "\n\n")
                 + "New piece (" + sourceLanguage + "):\n" + text;

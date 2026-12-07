@@ -614,6 +614,8 @@ public class LiveActivity extends AppCompatActivity {
                     lastPieceOnline = true;
                     long capturedAt = takePending();
                     if (t.text.isEmpty()) return;
+                    // in near-silence Whisper sometimes repeats its hint text back: ignore that
+                    if (t.text.length() > 12 && prompt.toLowerCase(Locale.ROOT).contains(t.text.toLowerCase(Locale.ROOT).replaceAll("[.,!?]+$", ""))) return;
                     CustomLocale lang = t.languageCode.isEmpty() ? (expected.isEmpty() ? null : expected.get(0)) : CustomLocale.getInstance(t.languageCode);
                     if (lang == null) return;
                     accept(t.text, lang, capturedAt);
@@ -633,11 +635,10 @@ public class LiveActivity extends AppCompatActivity {
     private String whisperPrompt() {
         StringBuilder sb = new StringBuilder();
         if (preset == Preset.KHUTBAH) {
-            sb.append("Khutbah Jumaat. Sidang Jumaat yang dirahmati Allah, bertakwalah kepada Allah. ");
-            sb.append("يا أيها الذين آمنوا اتقوا الله. Rasulullah SAW, iman, takwa. ");
+            sb.append(asset("khutbah/whisper_hints.txt")).append(' ');
         }
         if (!lastOriginal.isEmpty()) {
-            String last = lastOriginal.length() > 180 ? lastOriginal.substring(lastOriginal.length() - 180) : lastOriginal;
+            String last = lastOriginal.length() > 150 ? lastOriginal.substring(lastOriginal.length() - 150) : lastOriginal;
             sb.append(last);
         }
         return sb.toString().trim();
@@ -758,13 +759,14 @@ public class LiveActivity extends AppCompatActivity {
     }
 
     private void translateOnline(final Line line) {
-        final String context = recentOriginals(line, 2);
+        final String context = recentOriginals(line, 3);
+        final String glossary = preset == Preset.KHUTBAH ? khutbahGlossary() : "";
         final String source = englishName(line.language);
         final String targetName = englishName(target);
         final boolean khutbah = preset == Preset.KHUTBAH;
         translateWorker.execute(() -> {
             try {
-                final String out = OnlineEngine.translate(this, line.original, source, targetName, context, khutbah);
+                final String out = OnlineEngine.translate(this, line.original, source, targetName, context, khutbah, glossary);
                 main.post(() -> {
                     translating = false;
                     line.translation = out;
@@ -779,6 +781,37 @@ public class LiveActivity extends AppCompatActivity {
                 });
             }
         });
+    }
+
+    private final java.util.HashMap<String, String> assetCache = new java.util.HashMap<>();
+
+    /** Reads a text file shipped inside the app (assets), once. */
+    private String asset(String path) {
+        String cached = assetCache.get(path);
+        if (cached != null) return cached;
+        String text = "";
+        try (java.io.InputStream in = getAssets().open(path)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] b = new byte[8192];
+            int n;
+            while ((n = in.read(b)) > 0) out.write(b, 0, n);
+            text = out.toString("UTF-8").trim();
+        } catch (IOException e) {
+            Log.e(TAG, "missing asset " + path);
+        }
+        assetCache.put(path, text);
+        return text;
+    }
+
+    /** The khutbah data file without its notes (# lines). */
+    private String khutbahGlossary() {
+        StringBuilder sb = new StringBuilder();
+        for (String l : asset("khutbah/glossary.txt").split("\n")) {
+            String t = l.trim();
+            if (t.isEmpty() || t.startsWith("#")) continue;
+            sb.append(t).append('\n');
+        }
+        return sb.toString().trim();
     }
 
     /** "ar" -> "Arabic". (CustomLocale.getDisplayLanguage(Locale) has a bug and always returns the given locale's name.) */

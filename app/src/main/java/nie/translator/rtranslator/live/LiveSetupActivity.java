@@ -288,7 +288,7 @@ public class LiveSetupActivity extends AppCompatActivity {
             final long start = System.currentTimeMillis();
             new Thread(() -> {
                 try {
-                    final String out = OnlineEngine.translate(this, "Selamat pagi, apa khabar semua?", "Malay", "Arabic", "", false);
+                    final String out = OnlineEngine.translate(this, "Selamat pagi, apa khabar semua?", "Malay", "Arabic", "", false, "");
                     runOnUiThread(() -> {
                         result.setTextColor(GOOD);
                         result.setText("✓  " + out + "\n(online, " + (System.currentTimeMillis() - start) + " ms)");
