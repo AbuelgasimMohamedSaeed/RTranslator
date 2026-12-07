@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Live Translator opening animation (Android 12+ splash screen):
+     the navy card settles in, the speech bubble pops up, then the two gold subtitle lines draw in. ~0.9 s -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector
+            android:width="108dp"
+            android:height="108dp"
+            android:viewportWidth="108"
+            android:viewportHeight="108">
+            <group
+                android:name="card"
+                android:pivotX="54"
+                android:pivotY="54"
+                android:scaleX="0.9"
+                android:scaleY="0.9">
+                <path android:pathData="M36,24 H72 A12,12 0 0 1 84,36 V72 A12,12 0 0 1 72,84 H36 A12,12 0 0 1 24,72 V36 A12,12 0 0 1 36,24 Z">
+                    <aapt:attr name="android:fillColor">
+                        <gradient
+                            android:type="linear"
+                            android:startX="24"
+                            android:startY="24"
+                            android:endX="84"
+                            android:endY="84">
+                            <item android:offset="0" android:color="#FF1C2A4D" />
+                            <item android:offset="1" android:color="#FF0E1530" />
+                        </gradient>
+                    </aapt:attr>
+                </path>
+            </group>
+            <group
+                android:pivotX="54"
+                android:pivotY="54"
+                android:scaleX="0.78"
+                android:scaleY="0.78">
+                <group
+                    android:name="bubble"
+                    android:pivotX="54"
+                    android:pivotY="60"
+                    android:scaleX="0"
+                    android:scaleY="0">
+                    <path
+                        android:fillColor="#F4EFE3"
+                        android:pathData="M38,34 H70 A8,8 0 0 1 78,42 V60 A8,8 0 0 1 70,68 H48 L37,77 L39,68 H38 A8,8 0 0 1 30,60 V42 A8,8 0 0 1 38,34 Z" />
+                    <path
+                        android:name="line1"
+                        android:pathData="M41,48 H67"
+                        android:strokeColor="#D4AF5F"
+                        android:strokeLineCap="round"
+                        android:strokeWidth="6"
+                        android:trimPathEnd="0" />
+                    <path
+                        android:name="line2"
+                        android:pathData="M41,58 H56"
+                        android:strokeColor="#A8873E"
+                        android:strokeLineCap="round"
+                        android:strokeWidth="6"
+                        android:trimPathEnd="0" />
+                </group>
+            </group>
+        </vector>
+    </aapt:attr>
+
+    <target android:name="card">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:duration="350" android:interpolator="@android:interpolator/decelerate_cubic"
+                    android:propertyName="scaleX" android:valueFrom="0.9" android:valueTo="1" />
+                <objectAnimator android:duration="350" android:interpolator="@android:interpolator/decelerate_cubic"
+                    android:propertyName="scaleY" android:valueFrom="0.9" android:valueTo="1" />
+            </set>
+        </aapt:attr>
+    </target>
+
+    <target android:name="bubble">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator android:duration="380" android:startOffset="120" android:interpolator="@android:interpolator/overshoot"
+                    android:propertyName="scaleX" android:valueFrom="0" android:valueTo="1" />
+                <objectAnimator android:duration="380" android:startOffset="120" android:interpolator="@android:interpolator/overshoot"
+                    android:propertyName="scaleY" android:valueFrom="0" android:valueTo="1" />
+            </set>
+        </aapt:attr>
+    </target>
+
+    <target android:name="line1">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="280" android:startOffset="430" android:interpolator="@android:interpolator/fast_out_slow_in"
+                android:propertyName="trimPathEnd" android:valueFrom="0" android:valueTo="1" />
+        </aapt:attr>
+    </target>
+
+    <target android:name="line2">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="240" android:startOffset="620" android:interpolator="@android:interpolator/fast_out_slow_in"
+                android:propertyName="trimPathEnd" android:valueFrom="0" android:valueTo="1" />
+        </aapt:attr>
+    </target>
+</animated-vector>
