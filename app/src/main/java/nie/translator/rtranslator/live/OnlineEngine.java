@@ -62,6 +62,9 @@ public class OnlineEngine {
     /** Keeps only the characters a key can contain (pasting often adds spaces, line breaks or invisible characters). */
     public static String cleanKey(String key) {
         if (key == null) return "";
+        // the copied text may hold more than the key (a whole message, spaces, line breaks): pick out the key itself
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("gsk_[A-Za-z0-9]{20,}").matcher(key);
+        if (m.find()) return m.group();
         return key.replaceAll("[^A-Za-z0-9_\\-]", "");
     }
 
