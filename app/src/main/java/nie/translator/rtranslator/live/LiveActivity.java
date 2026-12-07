@@ -155,8 +155,12 @@ public class LiveActivity extends AppCompatActivity {
     private final SimpleDateFormat clock = new SimpleDateFormat("h:mm:ss a", Locale.US);
 
     // ---- views ----
-    private TextView modeButton, languageButton, menuButton, statusText, lagText, emptyHint, setupBanner;
-    private TextView startButton, pauseButton, sessionsButton;
+    private TextView modeButton, languageButton, statusText, lagText, emptyHint, setupBanner, connText;
+    private TextView startButton;
+    private android.widget.ImageView menuButton, pauseButton, sessionsButton;
+    private View connBox, statusRow, startHalo;
+    private android.animation.AnimatorSet pulse;
+    private Line lastAnimated;
     private TextView originalPreview, originalArrow, originalFull;
     private NestedScrollView originalScroll;
     private View statusDot, originalBar;
@@ -177,6 +181,8 @@ public class LiveActivity extends AppCompatActivity {
         String translation;   // null = still translating
         boolean done;
         boolean isMarker;
+        boolean spellCheck;      // Arabic that matches the Quran/hadith: only its spelling is checked
+        String reference = "";   // e.g. "Quran 3:102" when the spelling was checked against it
         boolean untranslated;   // skipped by catch-up: shows the original text
 
         Line(String original, CustomLocale language, long capturedAt) {
@@ -203,6 +209,10 @@ public class LiveActivity extends AppCompatActivity {
         statusText = findViewById(R.id.live_status_text);
         lagText = findViewById(R.id.live_lag_text);
         statusDot = findViewById(R.id.live_status_dot);
+        connBox = findViewById(R.id.live_conn);
+        connText = findViewById(R.id.live_conn_text);
+        statusRow = findViewById(R.id.live_status_row);
+        startHalo = findViewById(R.id.live_start_halo);
         emptyHint = findViewById(R.id.live_empty_hint);
         setupBanner = findViewById(R.id.live_setup_banner);
         setupBanner.setOnClickListener(v -> openSettings());
@@ -226,14 +236,16 @@ public class LiveActivity extends AppCompatActivity {
         refreshTopBar();
         setStatus("Ready", 0xFF5C6678);
 
-        modeButton.setOnClickListener(v -> showModeMenu());
-        languageButton.setOnClickListener(v -> showLanguageMenu());
+        modeButton.setOnClickListener(v -> showTypeSheet());
+        languageButton.setOnClickListener(v -> showLanguageSheet());
+        connBox.setOnClickListener(v -> refreshConnection());
         menuButton.setOnClickListener(v -> showMainMenu());
         startButton.setOnClickListener(v -> {
             if (listening) stopListening(); else startListening();
         });
         pauseButton.setOnClickListener(v -> togglePause());
-        sessionsButton.setOnClickListener(v -> showSessions());
+        sessionsButton.setOnClickListener(v -> startActivity(new Intent(this, HistoryActivity.class)));
+        ReferenceIndex.preload(getApplicationContext());   // Quran and hadith, for the spelling check
         originalBar.setOnClickListener(v -> toggleOriginal());
         // tap the status line to re-check the connection now (online/offline)
         statusText.setOnClickListener(v -> refreshConnection());
@@ -361,9 +373,11 @@ public class LiveActivity extends AppCompatActivity {
         recorder.start();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);   // phone won't lock mid-lecture
         startButton.setText("Stop");
+        startButton.setTextColor(Ui.TEXT);
         startButton.setBackgroundResource(R.drawable.live_stop_bg);
         pauseButton.setVisibility(View.VISIBLE);
-        pauseButton.setText("❚❚");
+        pauseButton.setImageResource(R.drawable.ic_lt_pause);
+        startPulse(true);
         emptyHint.setText("Listening…\nThe first line appears a few seconds after the speaker starts.");
         emptyHint.setVisibility(View.VISIBLE);
         setStatus(listeningLabel(), 0xFF2ECC71);
@@ -382,8 +396,10 @@ public class LiveActivity extends AppCompatActivity {
         pieceInWhisper = null;
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         startButton.setText("Start");
+        startButton.setTextColor(Ui.BG);
         startButton.setBackgroundResource(R.drawable.live_start_bg);
         pauseButton.setVisibility(View.INVISIBLE);
+        startPulse(false);
         if (lines.isEmpty()) {
             emptyHint.setText("Nothing was heard. Move the phone closer to the speaker and try again.");
             emptyHint.setVisibility(View.VISIBLE);
@@ -403,12 +419,14 @@ public class LiveActivity extends AppCompatActivity {
         paused = !paused;
         if (paused) {
             recorder.stop();
-            pauseButton.setText("▶");
+            pauseButton.setImageResource(R.drawable.ic_lt_play);
+            startPulse(false);
             setStatus("Paused", 0xFFE0A100);
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         } else {
             recorder.start();
-            pauseButton.setText("❚❚");
+            pauseButton.setImageResource(R.drawable.ic_lt_pause);
+            startPulse(true);
             setStatus(listeningLabel(), 0xFF2ECC71);
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
@@ -517,27 +535,64 @@ public class LiveActivity extends AppCompatActivity {
     /** Re-checks internet and the Groq key right now and shows Online or Offline. */
     private void refreshConnection() {
         if (OnlineEngine.getKey(this).isEmpty()) {
-            setStatus("Offline — no Groq key yet. Tap Start to add it", 0xFF5C6678);
+            setConn(CONN_OFF, "Offline · tap");
+            setStatus("No Groq key yet — press Start to add it for high accuracy", Ui.MUTED);
             return;
         }
         if (!OnlineEngine.isEnabled(this)) {
-            setStatus("Offline — online mode is switched off in Setup", 0xFF5C6678);
+            setConn(CONN_OFF, "Offline");
+            setStatus("Online mode is switched off in Setup", Ui.MUTED);
             return;
         }
-        setStatus("Checking connection…", 0xFFE0A100);
+        setConn(CONN_CHECKING, "Connecting…");
         final String key = OnlineEngine.getKey(this);
         new Thread(() -> {
             final boolean net = OnlineEngine.hasInternet(this);
             final String error = net ? OnlineEngine.testKey(key) : "no internet";
             main.post(() -> {
                 if (error == null) {
-                    setStatus(listening ? listeningLabel() : "✓ Online — high accuracy ready", 0xFF2ECC71);
+                    setConn(CONN_ON, "Online");
+                    setStatus(listening ? listeningLabel() : "Ready", Ui.GOOD);
                 } else {
-                    setStatus("Offline — " + error + ". Using the models in the phone", 0xFFE0A100);
+                    setConn(CONN_OFF, "Offline · tap");
+                    setStatus("Offline — " + error + ". Using the models in the phone.", Ui.WARN);
                 }
                 refreshTopBar();
             });
         }).start();
+    }
+
+    private static final int CONN_ON = 0, CONN_OFF = 1, CONN_CHECKING = 2;
+
+    /** The small light at the top right: green Online, red Offline (tap to reconnect), amber while checking. */
+    private void setConn(int state, String label) {
+        int color = state == CONN_ON ? Ui.GOOD : state == CONN_CHECKING ? Ui.WARN : Ui.RED;
+        int fill = state == CONN_ON ? 0xFF123326 : state == CONN_CHECKING ? 0xFF3A2E12 : 0xFF3A1A22;
+        connText.setText(label);
+        connText.setTextColor(color);
+        connBox.setBackground(Ui.rounded(this, fill, 0, 14));
+        if (statusDot.getBackground() instanceof GradientDrawable) {
+            ((GradientDrawable) statusDot.getBackground().mutate()).setColor(color);
+        }
+    }
+
+    /** Gentle gold pulse around the Stop button while listening. */
+    private void startPulse(boolean on) {
+        if (pulse != null) { pulse.cancel(); pulse = null; }
+        startHalo.setAlpha(0f);
+        startHalo.setScaleX(1f);
+        startHalo.setScaleY(1f);
+        if (!on) return;
+        android.animation.ObjectAnimator sx = android.animation.ObjectAnimator.ofFloat(startHalo, "scaleX", 1f, 1.32f);
+        android.animation.ObjectAnimator sy = android.animation.ObjectAnimator.ofFloat(startHalo, "scaleY", 1f, 1.32f);
+        android.animation.ObjectAnimator a = android.animation.ObjectAnimator.ofFloat(startHalo, "alpha", 0.55f, 0f);
+        for (android.animation.ObjectAnimator o : new android.animation.ObjectAnimator[]{sx, sy, a}) {
+            o.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+            o.setDuration(1600);
+        }
+        pulse = new android.animation.AnimatorSet();
+        pulse.playTogether(sx, sy, a);
+        pulse.start();
     }
 
     /** Asks for the Groq key in one step: paste, it tests, switches online on, and starts listening. */
@@ -609,9 +664,11 @@ public class LiveActivity extends AppCompatActivity {
     /** Online mode: Whisper Large on Groq. Detects any language. Falls back to offline if it fails. */
     private void sendPieceOnline(final Piece p) {
         final String prompt = whisperPrompt();
+        // "Any language" = let Whisper detect it; one fixed language = tell Whisper (more accurate)
+        final String fixedLanguage = !anyLanguage() && expected.size() == 1 ? expected.get(0).getCode() : null;
         speechWorker.execute(() -> {
             try {
-                final OnlineEngine.Transcript t = OnlineEngine.transcribe(this, p.audio, prompt);
+                final OnlineEngine.Transcript t = OnlineEngine.transcribe(this, p.audio, prompt, fixedLanguage);
                 main.post(() -> {
                     if (pieceInWhisper != p) return;   // timed out or session stopped
                     lastPieceOnline = true;
@@ -727,7 +784,11 @@ public class LiveActivity extends AppCompatActivity {
         Line line = new Line(text, language, capturedAt);
         addOriginal(line);
 
-        if (!preset.translate || (target != null && language.equalsLanguage(target))) {
+        boolean sameAsOutput = !preset.translate || (target != null && language.equalsLanguage(target));
+        if (sameAsOutput && OnlineEngine.usable(this) && !ReferenceIndex.match(text).isEmpty()) {
+            line.spellCheck = true;   // Arabic recitation that strongly matches the Quran/hadith: fix spelling only
+        }
+        if (sameAsOutput && !line.spellCheck) {
             line.translation = text;   // nothing to translate
             finishLine(line);
         } else {
@@ -764,12 +825,32 @@ public class LiveActivity extends AppCompatActivity {
     private void translateOnline(final Line line) {
         final String context = recentOriginals(line, 3);
         final String glossary = CheatSheet.get(this).match(line.original + "\n" + context);   // every mode: only the matching lines
+        final String references = ReferenceIndex.match(line.original);                          // Quran/hadith, strict match only
+        if (!references.isEmpty()) line.reference = references.substring(0, Math.max(0, references.indexOf(" |")));
+        if (line.spellCheck) {
+            translateWorker.execute(() -> {
+                String fixed;
+                try {
+                    fixed = OnlineEngine.correctSpelling(this, line.original, references);
+                } catch (Exception e) {
+                    fixed = line.original;   // if the check fails, show exactly what was heard
+                }
+                final String out = fixed;
+                main.post(() -> {
+                    translating = false;
+                    line.translation = out;
+                    finishLine(line);
+                    translateNext();
+                });
+            });
+            return;
+        }
         final String source = englishName(line.language);
         final String targetName = englishName(target);
         final boolean khutbah = preset == Preset.KHUTBAH;
         translateWorker.execute(() -> {
             try {
-                final String out = OnlineEngine.translate(this, line.original, source, targetName, context, khutbah, glossary);
+                final String out = OnlineEngine.translate(this, line.original, source, targetName, context, khutbah, glossary, references);
                 main.post(() -> {
                     translating = false;
                     line.translation = out;
@@ -825,6 +906,13 @@ public class LiveActivity extends AppCompatActivity {
     }
 
     private void translateOffline(final Line line) {
+        if (line.spellCheck) {   // offline there's no spelling check: show what was heard
+            translating = false;
+            line.translation = line.original;
+            finishLine(line);
+            translateNext();
+            return;
+        }
         translating = true;
         translator.translate(line.original, line.language, target, 1, false, Global.RTranslatorMode.WALKIE_TALKIE_MODE, new Translator.TranslateListener() {
             @Override
@@ -941,47 +1029,181 @@ public class LiveActivity extends AppCompatActivity {
     // =====================================================================================
 
     private void showModeMenu() {
+        showTypeSheet();
+    }
+
+    private static int presetIcon(Preset p) {
+        switch (p) {
+            case KHUTBAH: return R.drawable.ic_lt_mosque;
+            case LECTURE: return R.drawable.ic_lt_book;
+            case TRANSCRIPT: return R.drawable.ic_lt_doc;
+            default: return R.drawable.ic_lt_chat;
+        }
+    }
+
+    /** Tap the type name: the four session types slide up as cards. */
+    private void showTypeSheet() {
         if (listening) {
             Toast.makeText(this, "Stop first to change the type", Toast.LENGTH_SHORT).show();
             return;
         }
-        final Preset[] all = Preset.values();
-        String[] items = new String[all.length];
-        int selected = 0;
-        for (int i = 0; i < all.length; i++) {
-            items[i] = all[i].title + "\n" + all[i].subtitle;
-            if (all[i] == preset) selected = i;
+        LinearLayout[] box = new LinearLayout[1];
+        final android.app.Dialog sheet = Ui.sheet(this, "Session type", box);
+        for (final Preset p : Preset.values()) {
+            Preset saved = preset;
+            preset = p;
+            loadLanguages();
+            String langs = describeLanguages();
+            preset = saved;
+            box[0].addView(Ui.pressCard(this, presetIcon(p), p.title, langs, p == saved, () -> {
+                preset = p;
+                prefs().edit().putString("preset", preset.name()).apply();
+                loadLanguages();
+                refreshTopBar();
+                refreshSetupBanner();
+                sheet.dismiss();
+            }));
         }
-        new AlertDialog.Builder(this)
-                .setTitle("Session type")
-                .setSingleChoiceItems(items, selected, (d, which) -> {
-                    preset = all[which];
-                    prefs().edit().putString("preset", preset.name()).apply();
-                    loadLanguages();
-                    refreshTopBar();
-                    refreshSetupBanner();
-                    d.dismiss();
-                })
-                .show();
+        loadLanguages();   // back to the current type's languages
+        sheet.show();
     }
 
     private void showLanguageMenu() {
+        showLanguageSheet();
+    }
+
+    private boolean anyLanguage() {
+        return prefs().getBoolean(preset.name() + "_auto", true);
+    }
+
+    /** Tap the Input → Output chip: what to listen for, and what to show. Each type keeps its own. */
+    private void showLanguageSheet() {
         if (listening) {
             Toast.makeText(this, "Stop first to change languages", Toast.LENGTH_SHORT).show();
             return;
         }
-        String[] items = preset.translate
-                ? new String[]{"Languages being spoken (up to 2)", "Translate into", "Download more languages"}
-                : new String[]{"Languages being spoken (up to 2)", "Download more languages"};
-        new AlertDialog.Builder(this)
-                .setTitle("Languages")
-                .setItems(items, (d, which) -> {
-                    String chosen = items[which];
-                    if (chosen.startsWith("Languages being")) pickExpectedLanguages();
-                    else if (chosen.startsWith("Translate into")) pickTargetLanguage();
-                    else openSettings();
-                })
-                .show();
+        LinearLayout[] box = new LinearLayout[1];
+        final android.app.Dialog sheet = Ui.sheet(this, "Languages", box);
+        String input;
+        String inputNote;
+        if (anyLanguage() && OnlineEngine.isEnabled(this)) {
+            input = "Any language";
+            inputNote = "Detects Malay, English, Arabic… by itself. Offline: " + spokenNames();
+        } else {
+            input = spokenNames();
+            inputNote = OnlineEngine.isEnabled(this) ? "Only these languages" : "Offline listens for up to 2 languages";
+        }
+        box[0].addView(Ui.pressCard(this, R.drawable.ic_lt_mic, "LISTEN FOR (Input)\n" + input, inputNote, false, () -> {
+            sheet.dismiss();
+            pickInput();
+        }));
+        LinearLayout arrow = new LinearLayout(this);
+        arrow.setGravity(android.view.Gravity.CENTER);
+        LinearLayout circle = new LinearLayout(this);
+        circle.setGravity(android.view.Gravity.CENTER);
+        circle.setBackground(Ui.rounded(this, Ui.GOLD, 0, 16));
+        circle.addView(Ui.icon(this, R.drawable.ic_lt_arrowdown, Ui.BG, 18));
+        arrow.addView(circle, new LinearLayout.LayoutParams(dp(32), dp(32)));
+        arrow.setPadding(0, dp(6), 0, 0);
+        box[0].addView(arrow);
+        if (preset.translate) {
+            box[0].addView(Ui.pressCard(this, R.drawable.ic_lt_globe, "TRANSLATE INTO (Output)\n" + (target != null ? target.getDisplayLanguage() : "Choose"),
+                    "Shown big on the screen", false, () -> {
+                        sheet.dismiss();
+                        pickTargetLanguage();
+                    }));
+        } else {
+            box[0].addView(Ui.pressCard(this, R.drawable.ic_lt_doc, "OUTPUT\nSame as input", "Transcript only: nothing is translated", false, () -> {}));
+        }
+        TextView note = Ui.text(this, "Saved for " + preset.title + " only. Each type keeps its own.", 12, Ui.DIM, false);
+        note.setGravity(android.view.Gravity.CENTER);
+        note.setPadding(0, dp(14), 0, 0);
+        box[0].addView(note);
+        sheet.show();
+    }
+
+    private String spokenNames() {
+        StringBuilder sb = new StringBuilder();
+        for (CustomLocale l : expected) {
+            if (sb.length() > 0) sb.append(" + ");
+            sb.append(l.getDisplayLanguage());
+        }
+        return sb.length() == 0 ? "Choose" : sb.toString();
+    }
+
+    /** Input: "Any language", or 1–2 fixed languages. */
+    private void pickInput() {
+        final ArrayList<CustomLocale> all = sorted(Recognizer.getSupportedLanguages(this));
+        final boolean[] auto = {anyLanguage()};
+        final ArrayList<CustomLocale> picked = new ArrayList<>(expected);
+        LinearLayout[] box = new LinearLayout[1];
+        final android.app.Dialog sheet = Ui.sheet(this, "Listen for (Input)", box);
+        final LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        final Runnable[] redraw = new Runnable[1];
+        redraw[0] = () -> {
+            list.removeAllViews();
+            list.addView(Ui.pressCard(this, R.drawable.ic_lt_globe, "Any language", "Online: detects the language by itself", auto[0], () -> {
+                auto[0] = true;
+                redraw[0].run();
+            }));
+            TextView hint = Ui.text(this, "Or only these (up to 2, also used offline):", 13, Ui.MUTED, false);
+            hint.setPadding(dp(4), dp(16), 0, dp(2));
+            list.addView(hint);
+            for (final CustomLocale l : favouritesFirst(all)) {
+                final boolean on = CustomLocale.containsLanguage(picked, l);
+                list.addView(languageRow(l.getDisplayLanguage(), on && !auto[0] || on && auto[0] && false, on, () -> {
+                    if (on) {
+                        if (picked.size() > 1) for (int i = 0; i < picked.size(); i++) if (picked.get(i).equalsLanguage(l)) { picked.remove(i); break; }
+                    } else {
+                        if (picked.size() >= 2) picked.remove(0);
+                        picked.add(l);
+                    }
+                    auto[0] = false;
+                    redraw[0].run();
+                }));
+            }
+        };
+        redraw[0].run();
+        box[0].addView(list);
+        TextView save = Ui.button(this, "Save", true, v -> {
+            if (picked.isEmpty()) return;
+            expected = picked;
+            prefs().edit().putBoolean(preset.name() + "_auto", auto[0]).apply();
+            saveLanguages();
+            refreshTopBar();
+            refreshSetupBanner();
+            sheet.dismiss();
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(16);
+        box[0].addView(save, lp);
+        sheet.show();
+    }
+
+    /** Malay, English, Arabic first, then the rest. */
+    private ArrayList<CustomLocale> favouritesFirst(ArrayList<CustomLocale> all) {
+        ArrayList<CustomLocale> out = new ArrayList<>();
+        for (String code : new String[]{"ms", "en", "ar"}) {
+            CustomLocale l = find(all, code);
+            if (l != null) out.add(l);
+        }
+        for (CustomLocale l : all) if (!CustomLocale.containsLanguage(out, l)) out.add(l);
+        return out;
+    }
+
+    private View languageRow(String name, boolean highlighted, boolean checked, Runnable onTap) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(6), dp(13), dp(6), dp(13));
+        TextView t = Ui.text(this, name, 15, checked ? Ui.GOLD : Ui.TEXT, checked);
+        row.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        if (checked) row.addView(Ui.icon(this, R.drawable.ic_lt_check, Ui.GOLD, 20));
+        row.setOnClickListener(v -> {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+            onTap.run();
+        });
+        return row;
     }
 
     private void pickExpectedLanguages() {
@@ -1018,49 +1240,61 @@ public class LiveActivity extends AppCompatActivity {
     }
 
     private void pickTargetLanguage() {
-        final ArrayList<CustomLocale> all = sorted(global.getLanguages(Global.RTranslatorMode.WALKIE_TALKIE_MODE, true));
-        if (all.isEmpty()) {
-            openSettings();
-            return;
-        }
-        final String[] names = names(all);
-        int selected = -1;
-        for (int i = 0; i < all.size(); i++) if (target != null && all.get(i).equalsLanguage(target)) selected = i;
-        new AlertDialog.Builder(this)
-                .setTitle("Translate into")
-                .setSingleChoiceItems(names, selected, (d, which) -> {
-                    target = all.get(which);
+        final ArrayList<CustomLocale> online = sorted(Recognizer.getSupportedLanguages(this));
+        final ArrayList<CustomLocale> all = OnlineEngine.isEnabled(this) ? online : sorted(global.getLanguages(Global.RTranslatorMode.WALKIE_TALKIE_MODE, true));
+        LinearLayout[] box = new LinearLayout[1];
+        final android.app.Dialog sheet = Ui.sheet(this, "Translate into (Output)", box);
+        final android.widget.EditText search = new android.widget.EditText(this);
+        search.setHint("Search languages");
+        search.setHintTextColor(Ui.DIM);
+        search.setTextColor(Ui.TEXT);
+        search.setSingleLine(true);
+        search.setBackground(Ui.rounded(this, Ui.CARD, Ui.STROKE, 14));
+        search.setPadding(dp(14), dp(11), dp(14), dp(11));
+        box[0].addView(search);
+        final LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        box[0].addView(list);
+        final Runnable[] fill = new Runnable[1];
+        fill[0] = () -> {
+            list.removeAllViews();
+            String q = search.getText().toString().trim().toLowerCase(Locale.ROOT);
+            for (final CustomLocale l : favouritesFirst(all)) {
+                if (!q.isEmpty() && !l.getDisplayLanguage().toLowerCase(Locale.ROOT).contains(q)) continue;
+                boolean on = target != null && l.equalsLanguage(target);
+                list.addView(languageRow(l.getDisplayLanguage(), on, on, () -> {
+                    target = l;
                     saveLanguages();
                     refreshTopBar();
                     refreshSetupBanner();
-                    d.dismiss();
-                })
-                .setNeutralButton("Not listed? Download", (d, w) -> openSettings())
-                .show();
+                    sheet.dismiss();
+                }));
+            }
+        };
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence a, int b, int c, int d) {}
+            @Override public void onTextChanged(CharSequence a, int b, int c, int d) {}
+            @Override public void afterTextChanged(android.text.Editable e) { fill[0].run(); }
+        });
+        fill[0].run();
+        if (!OnlineEngine.isEnabled(this)) {
+            TextView more = Ui.text(this, "Missing one? Offline needs its language pack: ⋮ › Setup", 12, Ui.DIM, false);
+            more.setPadding(dp(4), dp(10), 0, 0);
+            box[0].addView(more);
+        }
+        sheet.show();
     }
 
     private void showMainMenu() {
-        PopupMenu popup = new PopupMenu(this, menuButton);
-        Menu menu = popup.getMenu();
-        menu.add(0, 1, 0, "Text size");
-        menu.add(0, 2, 1, "Saved sessions");
-        menu.add(0, 3, 2, "Setup (languages & speed)");
-        menu.add(0, 4, 3, "Classic modes (conversation, walkie-talkie)");
-        menu.add(0, 5, 4, "Check for updates");
-        popup.setOnMenuItemClickListener(item -> {
-            switch (item.getItemId()) {
-                case 1: showTextSize(); break;
-                case 2: showSessions(); break;
-                case 3: openSettings(); break;
-                case 5: if (updater != null) updater.check(true); break;
-                case 4:
-                    if (listening) stopListening();
-                    startActivity(new Intent(this, VoiceTranslationActivity.class));
-                    break;
-            }
-            return true;
-        });
-        popup.show();
+        int lines = CheatSheet.get(this).size();
+        Ui.menu(menuButton,
+                new Ui.MenuItem(R.drawable.ic_lt_history, "History", "All saved sessions", 0, () -> startActivity(new Intent(this, HistoryActivity.class))),
+                new Ui.MenuItem(R.drawable.ic_lt_textsize, "Text size", null, 0, this::showTextSize),
+                new Ui.MenuItem(R.drawable.ic_lt_globe, "Languages", describeLanguages(), 0, this::showLanguageSheet),
+                new Ui.MenuItem(R.drawable.ic_lt_notebook, "Cheat sheet", lines + " lines · Quran and hadith check", 0, this::openSettings),
+                new Ui.MenuItem(R.drawable.ic_lt_sliders, "Setup", "Online key, speed, packs", 0, this::openSettings),
+                null,
+                new Ui.MenuItem(R.drawable.ic_lt_refresh, "Check for updates", "Version " + nie.translator.rtranslator.BuildConfig.VERSION_NAME, 0, () -> { if (updater != null) updater.check(true); }));
     }
 
     private void openSettings() {
@@ -1131,6 +1365,7 @@ public class LiveActivity extends AppCompatActivity {
         } else {
             sb.append(line.original);
         }
+        if (line.reference != null && !line.reference.isEmpty()) sb.append("\n    [spelling checked: ").append(line.reference).append("]");
         sb.append("\n\n");
         writeToSession(sb.toString());
     }
@@ -1317,13 +1552,13 @@ public class LiveActivity extends AppCompatActivity {
     }
 
     private void refreshTopBar() {
-        modeButton.setText(preset.title + "  ▾");
+        modeButton.setText(preset.title);
         languageButton.setText(describeLanguages());
         originalBar.setVisibility(preset.translate ? View.VISIBLE : View.GONE);
     }
 
     private String describeLanguages() {
-        if (OnlineEngine.isEnabled(this)) {   // online Whisper detects any language by itself
+        if (OnlineEngine.isEnabled(this) && anyLanguage()) {   // online Whisper detects any language by itself
             return preset.translate ? "Any language  →  " + (target != null ? target.getDisplayLanguage() : "?") : "Any language";
         }
         StringBuilder sb = new StringBuilder();
@@ -1337,15 +1572,18 @@ public class LiveActivity extends AppCompatActivity {
     }
 
     private String listeningLabel() {
-        if (OnlineEngine.usable(this)) return "Listening  ·  Online, high accuracy";
-        if (OnlineEngine.isEnabled(this)) return "Listening  ·  Offline (no internet)";
-        return "Listening  ·  Offline";
+        return OnlineEngine.usable(this) ? "Listening · Online" : "Listening · Offline";
     }
 
     private void setStatus(String text, int color) {
-        statusText.setText(text);
-        if (statusDot.getBackground() instanceof GradientDrawable) {
-            ((GradientDrawable) statusDot.getBackground().mutate()).setColor(color);
+        // routine states live in the light at the top; this line only shows when something needs attention
+        boolean routine = text == null || text.isEmpty() || text.equals("Ready") || text.startsWith("Listening");
+        statusText.setText(routine ? "" : text);
+        statusText.setTextColor(color == 0xFF2ECC71 ? Ui.GOOD : color);
+        statusRow.setVisibility(routine && lagText.getText().length() == 0 ? View.GONE : View.VISIBLE);
+        if (text != null && text.startsWith("Listening")) {
+            boolean online = OnlineEngine.usable(this);
+            setConn(online ? CONN_ON : CONN_OFF, online ? "Online" : "Offline");
         }
     }
 
@@ -1430,16 +1668,24 @@ public class LiveActivity extends AppCompatActivity {
             boolean latest = position == lines.size() - 1;
             String shown = line.translation != null ? line.translation : "…";
             holder.text.setText(shown);
-            holder.text.setTextSize(TypedValue.COMPLEX_UNIT_SP, latest ? textSizeSp : textSizeSp * 0.82f);
-            holder.text.setTextColor(latest ? (line.done ? 0xFFFFFFFF : 0xFFBFD0FF) : 0xFF7F8BA0);
-            holder.text.setTypeface(null, latest ? Typeface.BOLD : Typeface.NORMAL);
+            holder.text.setTextSize(TypedValue.COMPLEX_UNIT_SP, latest ? textSizeSp : textSizeSp * 0.8f);
+            holder.text.setTextColor(latest ? (line.done ? Ui.TEXT : 0xFFE8D9A8) : (position == lines.size() - 2 ? 0xFF8A91A8 : 0xFF5E6680));
+            Ui.fontFor(holder.text, shown, latest);
+            holder.text.setAlpha(1f);
+            holder.text.setTranslationY(0);
             if (line.isMarker) {
-                holder.text.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-                holder.text.setTextColor(0xFF8A7440);
-                holder.text.setTypeface(null, Typeface.ITALIC);
+                holder.text.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                holder.text.setTextColor(Ui.GOLD_DARK);
+                holder.text.setTypeface(Ui.ui(LiveActivity.this, false), Typeface.ITALIC);
             } else if (line.untranslated) {
-                holder.text.setTextColor(0xFF6F7B90);
-                holder.text.setTypeface(null, Typeface.ITALIC);
+                holder.text.setTextColor(Ui.DIM);
+            }
+            // the newest line fades in softly, once
+            if (latest && line.done && line != lastAnimated) {
+                lastAnimated = line;
+                holder.text.setAlpha(0f);
+                holder.text.setTranslationY(dp(10));
+                holder.text.animate().alpha(1f).translationY(0).setDuration(260).start();
             }
         }
 

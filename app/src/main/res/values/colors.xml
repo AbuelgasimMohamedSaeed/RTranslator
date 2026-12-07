@@ -16,22 +16,22 @@
     *-->
 
 <resources>
-    <color name="primary">#2F6BFF</color>
-    <color name="primary_dark">#2558D6</color>
-    <color name="primary_very_dark">#1A3F99</color>
-    <color name="primary_very_very_dark">#141A23</color>
-    <color name="primary_very_very_dark_light">#1E2535</color>
-    <color name="primary_lite">#6B95FF</color>
-    <color name="primary_very_lite">#E6EEFF</color>   <!-- #DEF8E0 -->  <!-- #E9FFE9-->
-    <color name="accent">#18B6C8</color>
+    <color name="primary">#D4AF5F</color>
+    <color name="primary_dark">#A8873E</color>
+    <color name="primary_very_dark">#7A6230</color>
+    <color name="primary_very_very_dark">#0A1020</color>
+    <color name="primary_very_very_dark_light">#111A2E</color>
+    <color name="primary_lite">#E6C374</color>
+    <color name="primary_very_lite">#F7EFD9</color>   <!-- #DEF8E0 -->  <!-- #E9FFE9-->
+    <color name="accent">#D4AF5F</color>
     <color name="secondary">#3785C3</color>
     <color name="secondary_dark">#2F72A8</color>
     <color name="secondary_very_dark">#1D4C71</color>
     <color name="secondary_very_very_dark">#184949</color>
     <color name="secondary_very_lite">#E0F2F1</color>
     <color name="secondaryTransparent">#320099cc</color>
-    <color name="background_discover">#5a2F6BFF</color>
-    <color name="background_advertize">#5a2F6BFF</color>
+    <color name="background_discover">#5aD4AF5F</color>
+    <color name="background_advertize">#5aD4AF5F</color>
     <color name="pressed_color">#cfd8dc</color>
     <color name="accent_black">#ff000000</color>
     <color name="dark_black">#06070A</color>

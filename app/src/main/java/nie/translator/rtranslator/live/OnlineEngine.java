@@ -114,7 +114,7 @@ public class OnlineEngine {
     // ---------------------------------------------------------------- speech → text
 
     /** Transcribes 16 kHz mono audio. Language is detected automatically. Call from a background thread. */
-    public static Transcript transcribe(Context c, float[] audio, String prompt) throws Exception {
+    public static Transcript transcribe(Context c, float[] audio, String prompt, String language) throws Exception {
         byte[] wav = toWav(audio, 16000);
         String boundary = "----LiveTranslator" + System.nanoTime();
         HttpURLConnection con = open("audio/transcriptions", getKey(c));
@@ -127,6 +127,7 @@ public class OnlineEngine {
         field(body, boundary, "response_format", "verbose_json");
         field(body, boundary, "temperature", "0");
         if (prompt != null && !prompt.isEmpty()) field(body, boundary, "prompt", prompt);
+        if (language != null && language.length() >= 2) field(body, boundary, "language", language.substring(0, 2));
         body.write(("--" + boundary + "\r\n"
                 + "Content-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\n"
                 + "Content-Type: audio/wav\r\n\r\n").getBytes(StandardCharsets.UTF_8));
@@ -165,7 +166,7 @@ public class OnlineEngine {
      * Call from a background thread.
      */
     public static String translate(Context c, String text, String sourceLanguage, String targetLanguage,
-                                   String context, boolean khutbah, String glossary) throws Exception {
+                                   String context, boolean khutbah, String glossary, String references) throws Exception {
         String system = "You translate live speech into " + targetLanguage + ", one short piece at a time, for subtitles. "
                 + "Output ONLY the " + targetLanguage + " translation of the new piece: no notes, no quotes, no explanations. "
                 + "The piece may be cut in the middle of a sentence; translate what is there naturally. "
@@ -173,13 +174,17 @@ public class OnlineEngine {
                 + "Keep names and numbers. If the piece already is in " + targetLanguage + ", return it unchanged. "
                 + "Always answer in " + targetLanguage + (targetLanguage.equalsIgnoreCase("Arabic") ? " (Modern Standard Arabic, Arabic script)" : "") + ", never in the source language" + (targetLanguage.equalsIgnoreCase("English") ? "" : " or English") + ".";
         // Islamic content can come up in any session (khutbah, lectures, talks)
-        system += " If the speech quotes the Quran, a hadith or a du'a, write it in its correct, well-known Arabic wording, "
-                + "and use the correct Islamic terms in " + targetLanguage + ".";
+        system += " Use the correct Islamic terms in " + targetLanguage + "."
+                + " Translate ONLY what was actually said: never add words, never complete a verse, hadith or du'a that was only partly said.";
         if (khutbah) {
             system += " This is an Islamic Friday sermon (khutbah).";
         }
         if (glossary != null && !glossary.isEmpty()) {
             system += "\n\nCheat sheet — lines that match this speech (format: words heard | correct translation). Use these exact terms and wordings when they fit; the translation side is Arabic, so for other target languages use it as the meaning:\n" + glossary;
+        }
+        if (references != null && !references.isEmpty()) {
+            system += "\n\nQuran/hadith text that strongly matches what was said. Use it ONLY to spell correctly the Arabic words that were "
+                    + "actually said; do not add any word from it that was not said, and do not replace what was said with it:\n" + references;
         }
         String user = (context == null || context.isEmpty() ? "" : "Previous lines (for context only, do not translate):\n" + context + "\n\n")
                 + "New piece (" + sourceLanguage + "):\n" + text;
@@ -204,6 +209,41 @@ public class OnlineEngine {
         JSONObject json = new JSONObject(read(con));
         String out = json.getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "").trim();
         if (out.isEmpty()) throw new OnlineException("empty translation", 200);
+        return out;
+    }
+
+    /**
+     * Arabic that was heard and strongly matches the Quran or a hadith: fix ONLY the spelling of the words that were said.
+     * Never adds, removes or reorders words; when unsure it returns the text unchanged. Call from a background thread.
+     */
+    public static String correctSpelling(Context c, String heard, String references) throws Exception {
+        String system = "You correct the spelling of Arabic speech-recognition text. A reference text (Quran or hadith) that strongly matches is given. "
+                + "Rules: keep exactly the same words in the same order as the heard text; only fix the spelling of a word when it is clearly "
+                + "the same word as in the reference (for example اتبقوا → اتقوا). Never add a word that is not in the heard text, never remove "
+                + "or reorder words, never complete the verse or hadith. If unsure, return the heard text unchanged. Output only the corrected text.\n\n"
+                + "Reference:\n" + references;
+        JSONObject req = new JSONObject();
+        req.put("model", TRANSLATE_MODEL);
+        req.put("temperature", 0);
+        req.put("max_completion_tokens", 400);
+        req.put("reasoning_effort", "low");
+        JSONArray messages = new JSONArray();
+        messages.put(new JSONObject().put("role", "system").put("content", system));
+        messages.put(new JSONObject().put("role", "user").put("content", heard));
+        req.put("messages", messages);
+        HttpURLConnection con = open("chat/completions", getKey(c));
+        con.setRequestMethod("POST");
+        con.setDoOutput(true);
+        con.setRequestProperty("Content-Type", "application/json");
+        try (OutputStream out = con.getOutputStream()) {
+            out.write(req.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        JSONObject json = new JSONObject(read(con));
+        String out = json.getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "").trim();
+        // safety net: if the answer has noticeably more words than what was heard, something was added — keep what was heard
+        int heardWords = heard.trim().split("\\s+").length;
+        int outWords = out.isEmpty() ? 0 : out.split("\\s+").length;
+        if (out.isEmpty() || outWords > heardWords + 1) return heard;
         return out;
     }
 

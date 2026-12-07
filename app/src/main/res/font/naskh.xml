@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Noto Naskh Arabic (SIL Open Font License) — used for Arabic translation lines -->
+<font-family xmlns:android="http://schemas.android.com/apk/res/android">
+    <font android:fontStyle="normal" android:fontWeight="400" android:font="@font/naskh_regular" />
+    <font android:fontStyle="normal" android:fontWeight="700" android:font="@font/naskh_bold" />
+</font-family>

@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path path="temporary_images/" name="temporaryUserImage" />
+    <!-- Live Translator: share saved sessions as .txt files -->
+    <files-path path="live_sessions/" name="sessions" />
 </paths>

@@ -33,8 +33,8 @@ import nie.translator.rtranslator.tools.CustomLocale;
 import nie.translator.rtranslator.voice_translation.neural_networks.translation.Translator;
 
 public class LiveSetupActivity extends AppCompatActivity {
-    private static final int BG = 0xFF0B0E13, CARD = 0xFF141A23, STROKE = 0xFF232C3A;
-    private static final int TEXT = 0xFFFFFFFF, MUTED = 0xFF8A94A6, GOOD = 0xFF2ECC71, WARN = 0xFFFFB547;
+    private static final int BG = Ui.BG, CARD = Ui.CARD, STROKE = Ui.STROKE;
+    private static final int TEXT = Ui.TEXT, MUTED = Ui.MUTED, GOOD = Ui.GOOD, WARN = Ui.WARN;
 
     // the same session types and default languages as the Live screen (only the ones that translate need packs)
     private static final String[][] TYPES = {
@@ -52,6 +52,7 @@ public class LiveSetupActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         global = (Global) getApplication();
         getWindow().setStatusBarColor(BG);
+        ReferenceIndex.preload(getApplicationContext());
         getWindow().setNavigationBarColor(BG);
 
         ScrollView scroll = new ScrollView(this);
@@ -187,6 +188,11 @@ public class LiveSetupActivity extends AppCompatActivity {
         adv.addView(title("Advanced settings"));
         adv.addView(note("Translation models, speech engine and other technical options. You don't need these for normal use."));
         adv.addView(button("Open advanced settings", false, v -> startActivity(new Intent(this, SettingsActivity.class))));
+        TextView classic = button("Classic modes (conversation, walkie-talkie)", false,
+                v -> startActivity(new Intent(this, nie.translator.rtranslator.voice_translation.VoiceTranslationActivity.class)));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = dp(10);
+        adv.addView(classic, clp);
         content.addView(adv);
     }
 
@@ -289,6 +295,12 @@ public class LiveSetupActivity extends AppCompatActivity {
                 ? "Latest from GitHub, " + new java.text.SimpleDateFormat("d MMM, h:mm a", java.util.Locale.US).format(new java.util.Date(sheet.updatedAt()))
                 : "Built-in copy (opens the newest from GitHub when online)";
         card.addView(note(when + ".\nEvery mode uses it: for each sentence, only the lines that match what was said are sent to the translator."));
+        TextView ref = text(ReferenceIndex.ready()
+                ? "✓  Quran (all 6,236 verses) + Bukhari, Muslim, Nawawi 40, Hadith Qudsi — " + ReferenceIndex.size() + " texts"
+                : "Quran and hadith: loading…", 14, ReferenceIndex.ready() ? GOOD : MUTED, false);
+        ref.setPadding(0, 0, 0, dp(4));
+        card.addView(ref);
+        card.addView(note("Used only to check the spelling of Arabic that was actually said, when about 5 words in a row match. It never adds words."));
 
         final TextView status = text("", 15, MUTED, false);
         status.setPadding(0, 0, 0, dp(10));
@@ -440,11 +452,11 @@ public class LiveSetupActivity extends AppCompatActivity {
     }
 
     private TextView button(String s, boolean primary, View.OnClickListener click) {
-        TextView b = text(s, 16, TEXT, true);
+        TextView b = text(s, 16, primary ? BG : TEXT, true);
         b.setGravity(Gravity.CENTER);
         b.setPadding(dp(16), dp(14), dp(16), dp(14));
         GradientDrawable bg = primary
-                ? new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xFF2F6BFF, 0xFF18B6C8})
+                ? new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{Ui.GOLD, Ui.GOLD_DARK})
                 : new GradientDrawable();
         if (!primary) {
             bg.setColor(0xFF1A212C);
@@ -461,7 +473,7 @@ public class LiveSetupActivity extends AppCompatActivity {
         t.setText(s);
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         t.setTextColor(color);
-        if (bold) t.setTypeface(null, Typeface.BOLD);
+        t.setTypeface(Ui.ui(this, bold));
         return t;
     }
 

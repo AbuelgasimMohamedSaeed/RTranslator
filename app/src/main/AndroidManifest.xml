@@ -83,6 +83,14 @@
             android:configChanges="orientation|screenLayout|screenSize"
             android:windowSoftInputMode="adjustResize|stateHidden" />
         <activity
+            android:name="nie.translator.rtranslator.live.HistoryActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+        <activity
+            android:name="nie.translator.rtranslator.live.SessionActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+        <activity
             android:name="nie.translator.rtranslator.live.LiveSetupActivity"
             android:exported="false"
             android:screenOrientation="portrait" />

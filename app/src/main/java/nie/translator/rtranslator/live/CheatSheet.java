@@ -240,7 +240,8 @@ public class CheatSheet {
 
     /** Arabic without vowel marks, and with the letters that are often written differently made the same. */
     static String normalizeArabic(String s) {
-        return s.replaceAll("[\\u064B-\\u065F\\u0670\\u0640]", "")
+        return s.replaceAll("[\\u060C\\u061B\\u061F\\u06D4\\u066A-\\u066D]", " ")   // Arabic comma, semicolon, question mark…
+                .replaceAll("[\\u064B-\\u065F\\u0670\\u0640\\u06D6-\\u06ED]", "")
                 .replaceAll("[إأآٱ]", "ا")
                 .replace('ى', 'ي')
                 .replace('ة', 'ه')
