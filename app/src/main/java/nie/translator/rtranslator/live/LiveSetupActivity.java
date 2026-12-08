@@ -120,6 +120,9 @@ public class LiveSetupActivity extends AppCompatActivity {
         // ---- 0. Online accuracy ----
         content.addView(onlineCard());
 
+        // ---- Names and terms (Whisper spelling hints) ----
+        content.addView(namesCard());
+
         // ---- Cheat sheet ----
         content.addView(cheatSheetCard());
 
@@ -289,6 +292,56 @@ public class LiveSetupActivity extends AppCompatActivity {
                 render();
             }));
         }
+        return card;
+    }
+
+    /** Names and terms Whisper should spell correctly: lecturers, places, course words. Tap one to remove it. */
+    private LinearLayout namesCard() {
+        LinearLayout card = card();
+        card.addView(title("Names and terms"));
+        card.addView(note("Lecturer names, places and course words, written the right way. "
+                + "The app gives them to the speech engine as a hint, so it catches them even in a strong accent. Tap one to remove it."));
+        java.util.List<String> terms = Vocabulary.all(this);
+        if (terms.isEmpty()) {
+            TextView none = text("None yet. Example: Ustaz Azhar Idrus, Masjid Negara, usul fiqh", 14, MUTED, false);
+            none.setPadding(0, 0, 0, dp(10));
+            card.addView(none);
+        } else {
+            com.google.android.material.chip.ChipGroup group = new com.google.android.material.chip.ChipGroup(this);
+            group.setChipSpacingHorizontal(dp(8));
+            for (final String term : terms) {
+                TextView chip = text(term + "  ×", 14, TEXT, false);
+                chip.setBackground(Ui.rounded(this, 0xFF1A2540, 0xFF2A3656, 16));
+                chip.setPadding(dp(12), dp(7), dp(12), dp(7));
+                chip.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
+                chip.setOnClickListener(v -> {
+                    Vocabulary.remove(getApplicationContext(), term);
+                    render();
+                });
+                group.addView(chip);
+            }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = dp(12);
+            card.addView(group, lp);
+        }
+        card.addView(spaced(button("Add names or terms", true, v -> {
+            final EditText input = new EditText(this);
+            input.setHint("Separate with commas");
+            input.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
+            LinearLayout box = new LinearLayout(this);
+            box.setPadding(dp(22), dp(8), dp(22), 0);
+            box.addView(input, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            new androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setTitle("Add names or terms")
+                    .setMessage("Write them the way they should appear, e.g. Dr. Fauzi, Kuliyyah, maqasid shariah")
+                    .setView(box)
+                    .setPositiveButton("Save", (d, w) -> {
+                        Vocabulary.add(getApplicationContext(), input.getText().toString());
+                        render();
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
+        })));
         return card;
     }
 

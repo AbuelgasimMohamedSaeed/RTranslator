@@ -125,6 +125,7 @@ public class LiveActivity extends AppCompatActivity {
     // Listen from: the microphone (people in the room) or the phone's own sound (videos, live streams)
     private boolean phoneSound = false;
     private boolean waitingForPhoneSound = false;
+    private String lastShownLine = "";
     // Auto-stop: after this long with no speech heard, the session stops and is saved (all types)
     private static final long SILENCE_STOP_MILLIS = 15 * 60 * 1000L;
     private volatile long lastHeardAt = 0;
@@ -204,6 +205,7 @@ public class LiveActivity extends AppCompatActivity {
         boolean spellCheck;      // Arabic that matches the Quran/hadith: only its spelling is checked
         String reference = "";   // e.g. "Quran 3:102" when the spelling was checked against it
         boolean untranslated;   // skipped by catch-up: shows the original text
+        boolean unclear;        // Whisper wasn't sure what was said: marked so it isn't trusted blindly
 
         Line(String original, CustomLocale language, long capturedAt) {
             this.original = original;
@@ -333,12 +335,21 @@ public class LiveActivity extends AppCompatActivity {
             togglePause();
             setStatus("Paused — the app was closed. Tap ▶ to continue", 0xFFE0A100);
         }
+        // outside the app while listening: the latest line floats over other apps (if turned on)
+        if (listening && !isChangingConfigurations()) FloatingSubtitles.show(this, lastShownLine);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        FloatingSubtitles.hide(this);   // the app itself shows the subtitles
     }
 
     @Override
     protected void onDestroy() {
         destroyed = true;
         if (listening) stopListening();
+        FloatingSubtitles.hide(this);
         LiveService.setListener(null);
         LiveService.stop(this);
         Recorder.setPlaybackCapture(null);
@@ -417,6 +428,8 @@ public class LiveActivity extends AppCompatActivity {
 
         listening = true;
         paused = false;
+        lastShownLine = "";
+        FloatingSubtitles.newSession();
         lastHeardAt = System.currentTimeMillis();
         main.removeCallbacks(silenceCheck);
         main.postDelayed(silenceCheck, 60 * 1000L);
@@ -520,6 +533,7 @@ public class LiveActivity extends AppCompatActivity {
 
     private void stopListening() {
         main.removeCallbacks(silenceCheck);
+        FloatingSubtitles.hide(this);
         listening = false;
         paused = false;
         waitingForPhoneSound = false;
@@ -866,9 +880,26 @@ public class LiveActivity extends AppCompatActivity {
         final String prompt = whisperPrompt();
         // "Any language" = let Whisper detect it; one fixed language = tell Whisper (more accurate)
         final String fixedLanguage = !anyLanguage() && expected.size() == 1 ? expected.get(0).getCode() : null;
+        final java.util.ArrayList<String> expectedCodes = new java.util.ArrayList<>();
+        if (!anyLanguage()) for (CustomLocale l : expected) expectedCodes.add(shortCode(l.getCode()));
         runInBackground(speechWorker, () -> {
             try {
-                final OnlineEngine.Transcript t = OnlineEngine.transcribe(this, p.audio, prompt, fixedLanguage);
+                OnlineEngine.Transcript first = OnlineEngine.transcribe(this, p.audio, prompt, fixedLanguage);
+                // Whisper guessed a language you didn't choose (common with dialects): correct it
+                if (fixedLanguage == null && !expectedCodes.isEmpty() && !first.text.isEmpty()) {
+                    String heard = shortCode(first.languageCode);
+                    if (!expectedCodes.contains(heard)) {
+                        if (expectedCodes.contains("ms") && (heard.equals("id") || heard.equals("jw") || heard.equals("su"))) {
+                            // Indonesian/Javanese/Sundanese guess for Malay: same words, just relabel
+                            first = new OnlineEngine.Transcript(first.text, "ms", first.unclear);
+                        } else {
+                            String retry = first.text.matches("(?s).*[\\u0600-\\u06FF].*") && expectedCodes.contains("ar") ? "ar" : expectedCodes.get(0);
+                            if (retry.equals("ar") && expectedCodes.size() > 1 && !first.text.matches("(?s).*[\\u0600-\\u06FF].*")) retry = expectedCodes.get(1);
+                            first = OnlineEngine.transcribe(this, p.audio, prompt, retry);   // listen again in the right language
+                        }
+                    }
+                }
+                final OnlineEngine.Transcript t = first;
                 main.post(() -> {
                     if (destroyed || pieceInWhisper != p) return;   // timed out, session stopped or screen closed
                     long capturedAt = takePending();
@@ -877,7 +908,7 @@ public class LiveActivity extends AppCompatActivity {
                     if (t.text.length() > 12 && prompt.toLowerCase(Locale.ROOT).contains(t.text.toLowerCase(Locale.ROOT).replaceAll("[.,!?]+$", ""))) return;
                     CustomLocale lang = t.languageCode.isEmpty() ? (expected.isEmpty() ? null : expected.get(0)) : CustomLocale.getInstance(t.languageCode);
                     if (lang == null) return;
-                    accept(t.text, lang, capturedAt);
+                    accept(t.text, lang, capturedAt, t.unclear);
                 });
             } catch (final Exception e) {
                 main.post(() -> {
@@ -893,15 +924,26 @@ public class LiveActivity extends AppCompatActivity {
 
     /** Hints for Whisper: the kind of speech plus the last line, so names and terms stay consistent. */
     private String whisperPrompt() {
+        // Whisper reads about 220 words of hint; the end matters most, so the last line goes last.
         StringBuilder sb = new StringBuilder();
+        String terms = Vocabulary.forWhisper(this);   // your names and terms, spelled the right way
+        if (!terms.isEmpty()) sb.append(terms).append(' ');
         if (preset == Preset.KHUTBAH) {
             sb.append(asset("cheatsheet/whisper_khutbah.txt")).append(' ');
         }
+        if (sb.length() > 500) sb.setLength(500);
         if (!lastOriginal.isEmpty()) {
-            String last = lastOriginal.length() > 150 ? lastOriginal.substring(lastOriginal.length() - 150) : lastOriginal;
+            String last = lastOriginal.length() > 200 ? lastOriginal.substring(lastOriginal.length() - 200) : lastOriginal;
             sb.append(last);
         }
         return sb.toString().trim();
+    }
+
+    private static String shortCode(String code) {
+        if (code == null) return "";
+        int dash = code.indexOf('-');
+        if (dash < 0) dash = code.indexOf('_');
+        return (dash > 0 ? code.substring(0, dash) : code).toLowerCase(Locale.ROOT);
     }
 
     /** Too far behind: drop the older waiting pieces and keep only the newest, so we jump back to "now". */
@@ -983,6 +1025,10 @@ public class LiveActivity extends AppCompatActivity {
 
     /** A clean piece of text in a known language: show it and send it to the translator. */
     private void accept(String text, CustomLocale language, long capturedAt) {
+        accept(text, language, capturedAt, false);
+    }
+
+    private void accept(String text, CustomLocale language, long capturedAt, boolean unclear) {
         if (!listening || text == null) return;
         text = text.trim();
         if (isJunk(text)) return;
@@ -990,6 +1036,7 @@ public class LiveActivity extends AppCompatActivity {
         lastOriginal = text;
 
         Line line = new Line(text, language, capturedAt);
+        line.unclear = unclear;
         addOriginal(line);
 
         boolean sameAsOutput = !preset.translate || (target != null && language.equalsLanguage(target));
@@ -1032,7 +1079,10 @@ public class LiveActivity extends AppCompatActivity {
 
     private void translateOnline(final Line line) {
         final String context = recentOriginals(line, 3);
-        final String glossary = CheatSheet.get(this).match(line.original + "\n" + context);   // every mode: only the matching lines
+        String sheet = CheatSheet.get(this).match(line.original + "\n" + context);   // every mode: only the matching lines
+        String terms = Vocabulary.forWhisper(this);
+        if (!terms.isEmpty()) sheet = (sheet.isEmpty() ? "" : sheet + "\n") + terms + " Keep these names as written.";
+        final String glossary = sheet;
         final String references = ReferenceIndex.match(line.original);                          // Quran/hadith, strict match only
         if (!references.isEmpty()) line.reference = references.substring(0, Math.max(0, references.indexOf(" |")));
         if (line.spellCheck) {
@@ -1181,7 +1231,11 @@ public class LiveActivity extends AppCompatActivity {
         long lag = System.currentTimeMillis() - line.capturedAt;
         lagText.setText(String.format(Locale.US, "~%.1fs after speech", lag / 1000f));
         appendToSession(line);
-        if (listening && line.translation != null) LiveService.update(this, notificationTitle(), line.translation);
+        if (listening && line.translation != null) {
+            lastShownLine = line.translation;
+            LiveService.update(this, notificationTitle(), line.translation);
+            FloatingSubtitles.update(this, line.translation);
+        }
         if (!listening && pendingExport != null && !translating && translationQueue.isEmpty()) {
             exportFinished(pendingExport);
         }
@@ -1334,6 +1388,22 @@ public class LiveActivity extends AppCompatActivity {
         note.setPadding(0, dp(14), 0, 0);
         box[0].addView(note);
         sheet.show();
+    }
+
+    /** Floating subtitles over other apps: needs Android's "Display over other apps" permission once. */
+    private void toggleFloating() {
+        boolean on = !(FloatingSubtitles.enabled(this) && FloatingSubtitles.allowed(this));
+        FloatingSubtitles.setEnabled(this, on);
+        if (on && !FloatingSubtitles.allowed(this)) {
+            Toast.makeText(this, "Turn on “Display over other apps” for Live Translator, then come back", Toast.LENGTH_LONG).show();
+            try {
+                startActivity(FloatingSubtitles.permissionIntent(this));
+            } catch (Exception e) {
+                Toast.makeText(this, "Open Settings › Apps › Live Translator › Display over other apps", Toast.LENGTH_LONG).show();
+            }
+        } else {
+            Toast.makeText(this, on ? "Floating subtitles on: leave the app while listening to see them" : "Floating subtitles off", Toast.LENGTH_LONG).show();
+        }
     }
 
     /** Microphone or the phone's own sound. Saved for all types. */
@@ -1505,6 +1575,8 @@ public class LiveActivity extends AppCompatActivity {
                 new Ui.MenuItem(R.drawable.ic_lt_history, "History", "All saved sessions", 0, () -> startActivity(new Intent(this, HistoryActivity.class))),
                 new Ui.MenuItem(R.drawable.ic_lt_textsize, "Text size", null, 0, this::showTextSize),
                 new Ui.MenuItem(R.drawable.ic_lt_globe, "Languages", describeLanguages(), 0, this::showLanguageSheet),
+                new Ui.MenuItem(R.drawable.ic_lt_layers, "Floating subtitles",
+                        FloatingSubtitles.enabled(this) && FloatingSubtitles.allowed(this) ? "On · over other apps" : "Off", 0, this::toggleFloating),
                 new Ui.MenuItem(phoneSound ? R.drawable.ic_lt_phone : R.drawable.ic_lt_mic, "Listen from", phoneSound ? "Phone sound" : "Microphone", 0, () -> {
                     if (listening) Toast.makeText(this, "Stop first to change this", Toast.LENGTH_SHORT).show(); else pickSource();
                 }),
@@ -1771,7 +1843,16 @@ public class LiveActivity extends AppCompatActivity {
             Line line = lines.get(position);
             boolean latest = position == lines.size() - 1;
             String shown = line.translation != null ? line.translation : "…";
-            holder.text.setText(shown);
+            if (line.unclear && line.translation != null && !line.isMarker) {
+                // a quiet gold note after the line: the speech wasn't clear, so read it with care
+                String note = SessionStore.hasArabic(shown) ? "  · غير واضح" : "  · unclear";
+                android.text.SpannableString sp = new android.text.SpannableString(shown + note);
+                sp.setSpan(new android.text.style.RelativeSizeSpan(0.55f), shown.length(), sp.length(), 0);
+                sp.setSpan(new android.text.style.ForegroundColorSpan(Ui.GOLD_DARK), shown.length(), sp.length(), 0);
+                holder.text.setText(sp);
+            } else {
+                holder.text.setText(shown);
+            }
             holder.text.setTextSize(TypedValue.COMPLEX_UNIT_SP, latest ? textSizeSp : textSizeSp * 0.8f);
             holder.text.setTextColor(latest ? (line.done ? Ui.TEXT : 0xFFE8D9A8) : (position == lines.size() - 2 ? 0xFF8A91A8 : 0xFF5E6680));
             Ui.fontFor(holder.text, shown, latest);

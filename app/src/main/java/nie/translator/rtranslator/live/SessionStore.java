@@ -169,8 +169,35 @@ public class SessionStore {
 
     public static int delete(ArrayList<Session> sessions) {
         int n = 0;
-        for (Session s : sessions) if (s.file.delete()) n++;
+        for (Session s : sessions) {
+            if (s.file.delete()) n++;
+            summaryFile(s.file).delete();   // its AI summary goes too
+        }
         return n;
+    }
+
+    /** Where a session's AI summary is kept (next to the sessions, in its own folder). */
+    public static File summaryFile(File session) {
+        File dir = new File(session.getParentFile().getParentFile(), "live_summaries");
+        if (!dir.exists()) dir.mkdirs();
+        return new File(dir, session.getName());
+    }
+
+    /** The session as plain text for the summary: one subtitle per line. */
+    public static String transcript(Session s) {
+        StringBuilder sb = new StringBuilder();
+        for (Line l : s.lines) {
+            if (l.translation == null || l.translation.startsWith("⋯")) continue;
+            sb.append(l.translation).append('\n');
+        }
+        return sb.toString().trim();
+    }
+
+    static void writeFile(File f, String text) {
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
+            out.write(text.getBytes(StandardCharsets.UTF_8));
+        } catch (Exception ignored) {
+        }
     }
 
     /** Copies a session into Downloads/LiveTranslator. */

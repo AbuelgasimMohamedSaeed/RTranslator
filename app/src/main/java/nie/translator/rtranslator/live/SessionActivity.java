@@ -111,14 +111,62 @@ public class SessionActivity extends AppCompatActivity {
         final ArrayList<SessionStore.Session> one = new ArrayList<>();
         one.add(session);
         Ui.menu(anchor,
+                new Ui.MenuItem(nie.translator.rtranslator.R.drawable.ic_lt_spark, "AI summary", "Main points, verses, what to do", 0, () ->
+                        startActivity(new android.content.Intent(this, SummaryActivity.class).putExtra("file", session.file.getAbsolutePath()))),
                 new Ui.MenuItem(nie.translator.rtranslator.R.drawable.ic_lt_copy, "Copy", "The whole session", 0, () -> copy(session.text.trim(), "Copied")),
                 new Ui.MenuItem(nie.translator.rtranslator.R.drawable.ic_lt_share, "Share", "As a .txt file", 0, () -> startActivity(SessionStore.shareIntent(this, one))),
-                new Ui.MenuItem(nie.translator.rtranslator.R.drawable.ic_lt_download, "Download", "To Downloads › LiveTranslator", 0, () -> {
-                    boolean ok = SessionStore.exportToDownloads(this, session.file);
-                    Toast.makeText(this, ok ? "Saved in Downloads › LiveTranslator" : "Couldn't save", Toast.LENGTH_LONG).show();
-                }),
+                new Ui.MenuItem(nie.translator.rtranslator.R.drawable.ic_lt_download, "Download", "Text, PDF or subtitles (SRT)", 0, this::showDownload),
                 null,
                 new Ui.MenuItem(nie.translator.rtranslator.R.drawable.ic_lt_trash, "Delete", null, Ui.RED, this::confirmDelete));
+    }
+
+    /** Download as: Text, PDF (clean notes) or SRT (subtitles for a video). Saved in Downloads › LiveTranslator. */
+    private void showDownload() {
+        LinearLayout[] box = new LinearLayout[1];
+        final android.app.Dialog sheet = Ui.sheet(this, "Download as", box);
+        box[0].addView(Ui.pressCard(this, nie.translator.rtranslator.R.drawable.ic_lt_doc, "PDF", "Clean notes to read or print", false, () -> {
+            sheet.dismiss();
+            save("pdf");
+        }));
+        box[0].addView(gap());
+        box[0].addView(Ui.pressCard(this, nie.translator.rtranslator.R.drawable.ic_lt_layers, "Subtitles (SRT)", "Put the translation on a video", false, () -> {
+            sheet.dismiss();
+            save("srt");
+        }));
+        box[0].addView(gap());
+        box[0].addView(Ui.pressCard(this, nie.translator.rtranslator.R.drawable.ic_lt_download, "Text (.txt)", "Everything, with the original speech", false, () -> {
+            sheet.dismiss();
+            save("txt");
+        }));
+        sheet.show();
+    }
+
+    private View gap() {
+        View v = new View(this);
+        v.setLayoutParams(new LinearLayout.LayoutParams(1, dp(10)));
+        return v;
+    }
+
+    private void save(final String kind) {
+        Toast.makeText(this, "Saving…", Toast.LENGTH_SHORT).show();
+        final Context app = getApplicationContext();
+        new Thread(() -> {
+            boolean ok;
+            try {
+                String name = SessionExport.baseName(session);
+                if (kind.equals("pdf")) {
+                    ok = SessionExport.saveToDownloads(app, name + ".pdf", "application/pdf", SessionExport.pdf(this, session));
+                } else if (kind.equals("srt")) {
+                    ok = SessionExport.saveToDownloads(app, name + ".srt", "application/x-subrip", SessionExport.utf8(SessionExport.srt(session)));
+                } else {
+                    ok = SessionStore.exportToDownloads(app, session.file);
+                }
+            } catch (Exception e) {
+                ok = false;
+            }
+            final boolean done = ok;
+            runOnUiThread(() -> Toast.makeText(app, done ? "Saved in Downloads › LiveTranslator" : "Couldn't save", Toast.LENGTH_LONG).show());
+        }, "export").start();
     }
 
     private void copyPicked() {
@@ -142,6 +190,7 @@ public class SessionActivity extends AppCompatActivity {
     private void confirmDelete() {
         Ui.confirmDelete(this, "Delete this session?", session.type + " · " + session.subtitle() + ". This can't be undone.", () -> {
             session.file.delete();
+            SessionStore.summaryFile(session.file).delete();
             finish();
         });
     }

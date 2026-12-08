@@ -35,9 +35,11 @@ public class OnlineEngine {
     public static class Transcript {
         public final String text;
         public final String languageCode;   // e.g. "ms", "ar", "en"
-        Transcript(String text, String languageCode) {
+        public final boolean unclear;        // Whisper wasn't sure (mumbled, far, noisy, heavy dialect)
+        Transcript(String text, String languageCode, boolean unclear) {
             this.text = text;
             this.languageCode = languageCode;
+            this.unclear = unclear;
         }
     }
 
@@ -138,7 +140,7 @@ public class OnlineEngine {
 
     /** Transcribes 16 kHz mono audio. Language is detected automatically. Call from a background thread. */
     public static Transcript transcribe(Context c, float[] audio, String prompt, String language) throws Exception {
-        byte[] wav = toWav(audio, 16000);
+        byte[] wav = toWav(boostQuiet(audio), 16000);
         String boundary = "----LiveTranslator" + System.nanoTime();
         HttpURLConnection con = open("audio/transcriptions", getKey(c));
         con.setRequestMethod("POST");
@@ -164,6 +166,8 @@ public class OnlineEngine {
 
         // keep only the parts Whisper is confident are real speech (drops "Terima kasih" in silence etc.)
         StringBuilder text = new StringBuilder();
+        double logprobSum = 0;
+        int logprobCount = 0;
         JSONArray segments = json.optJSONArray("segments");
         if (segments != null) {
             for (int i = 0; i < segments.length(); i++) {
@@ -171,15 +175,69 @@ public class OnlineEngine {
                 // Whisper's own rule: drop only when it's both probably silence AND low confidence
                 // (dropping on either one alone was losing real sentences)
                 if (s.optDouble("no_speech_prob", 0) > 0.6 && s.optDouble("avg_logprob", 0) < -1.0) continue;
-                String t = s.optString("text", "").trim();
+                // a stuck loop ("and and and and…") compresses far too well: it isn't real speech
+                if (s.optDouble("compression_ratio", 0) > 2.6) continue;
+                String t = cleanHallucination(s.optString("text", "").trim());
                 if (t.isEmpty()) continue;
                 if (text.length() > 0) text.append(' ');
                 text.append(t);
+                logprobSum += s.optDouble("avg_logprob", 0);
+                logprobCount++;
             }
         } else {
             text.append(json.optString("text", "").trim());
         }
-        return new Transcript(text.toString().trim(), languageCode(json.optString("language", "")));
+        // average confidence below about 47% per word: mark the line so the reader doesn't trust it blindly
+        boolean unclear = logprobCount > 0 && logprobSum / logprobCount < -0.75;
+        return new Transcript(text.toString().trim(), languageCode(json.optString("language", "")), unclear);
+    }
+
+    // Lines Whisper is known to invent from silence or music (learned from its YouTube training data)
+    private static final String[] INVENTED = {
+            "thanks for watching", "thank you for watching", "please subscribe", "subscribe to",
+            "subtitles by", "amara.org", "transcribed by", "like and subscribe",
+            "اشتركوا في القناة", "اشترك في القناة", "ترجمة نانسي قنقر", "شكرا للمشاهدة", "شكراً للمشاهدة",
+            "سبحان الله وبحمده سبحان الله العظيم سبحان الله وبحمده",
+            "terima kasih kerana menonton", "jangan lupa subscribe", "sila langgan"
+    };
+
+    /** Removes lines Whisper invents and collapses a word stuck on repeat. Returns "" if nothing real is left. */
+    static String cleanHallucination(String t) {
+        if (t == null) return "";
+        String low = t.toLowerCase(java.util.Locale.ROOT);
+        for (String bad : INVENTED) {
+            if (low.contains(bad) && t.length() < bad.length() + 40) return "";
+        }
+        // "word word word word word" -> keep at most 3 in a row
+        String[] w = t.split("\\s+");
+        StringBuilder out = new StringBuilder();
+        int run = 0;
+        String prev = null;
+        for (String x : w) {
+            run = x.equalsIgnoreCase(prev) ? run + 1 : 1;
+            prev = x;
+            if (run > 3) continue;
+            if (out.length() > 0) out.append(' ');
+            out.append(x);
+        }
+        return out.toString().trim();
+    }
+
+    /**
+     * Raises quiet speech (a speaker far from the phone, a soft phone speaker) so Whisper hears it clearly.
+     * Near-silence is left alone: boosting room noise makes Whisper invent words.
+     */
+    static float[] boostQuiet(float[] audio) {
+        float peak = 0;
+        for (float f : audio) {
+            float a = Math.abs(f);
+            if (a > peak) peak = a;
+        }
+        if (peak < 0.02f || peak >= 0.5f) return audio;
+        float gain = Math.min(8f, 0.7f / peak);
+        float[] out = new float[audio.length];
+        for (int i = 0; i < audio.length; i++) out[i] = audio[i] * gain;
+        return out;
     }
 
     // ---------------------------------------------------------------- translation
@@ -233,6 +291,89 @@ public class OnlineEngine {
         String out = json.getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "").trim();
         if (out.isEmpty()) throw new OnlineException("empty translation", 200);
         return out;
+    }
+
+    // ---------------------------------------------------------------- summary
+
+    public interface Progress {
+        void update(String message);
+    }
+
+    /** One chat request. Waits and retries when the free per-minute limit is hit. Background thread only. */
+    static String chat(Context c, String system, String user, int maxTokens, Progress progress) throws Exception {
+        JSONObject req = new JSONObject();
+        req.put("model", TRANSLATE_MODEL);
+        req.put("temperature", 0.2);
+        req.put("max_completion_tokens", maxTokens);
+        req.put("reasoning_effort", "medium");
+        JSONArray messages = new JSONArray();
+        messages.put(new JSONObject().put("role", "system").put("content", system));
+        messages.put(new JSONObject().put("role", "user").put("content", user));
+        req.put("messages", messages);
+        for (int attempt = 0; ; attempt++) {
+            try {
+                HttpURLConnection con = open("chat/completions", getKey(c));
+                con.setReadTimeout(90000);   // a long summary can take a while
+                con.setRequestMethod("POST");
+                con.setDoOutput(true);
+                con.setRequestProperty("Content-Type", "application/json");
+                try (OutputStream out = con.getOutputStream()) {
+                    out.write(req.toString().getBytes(StandardCharsets.UTF_8));
+                }
+                JSONObject json = new JSONObject(read(con));
+                String out = json.getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "").trim();
+                if (out.isEmpty()) throw new OnlineException("empty answer", 200);
+                return out;
+            } catch (OnlineException e) {
+                if (e.httpCode != 429 || attempt >= 4) throw e;
+                if (progress != null) progress.update("Free limit for this minute reached. Waiting a moment…");
+                Thread.sleep(25_000L);
+            }
+        }
+    }
+
+    /**
+     * Summarises a whole session in the language of its subtitles. Long sessions are done in parts
+     * (the free plan only takes a limited amount of text per minute), then joined. Background thread only.
+     */
+    public static String summarize(Context c, String transcript, String language, Progress progress) throws Exception {
+        final int part = 9000;   // characters per part: stays under the free per-minute limit
+        java.util.ArrayList<String> parts = new java.util.ArrayList<>();
+        int i = 0;
+        while (i < transcript.length()) {
+            int end = Math.min(transcript.length(), i + part);
+            if (end < transcript.length()) {
+                int nl = transcript.lastIndexOf('\n', end);
+                if (nl > i + part / 2) end = nl;
+            }
+            parts.add(transcript.substring(i, end));
+            i = end;
+        }
+        String rules = "Write in " + language + ". Use ONLY what is in the transcript: never add verses, hadith, names, numbers or facts that were not said. "
+                + "The transcript comes from live speech recognition and may contain mistakes; where something is unclear, say so briefly instead of guessing.";
+        String notes;
+        if (parts.size() == 1) {
+            notes = parts.get(0);
+        } else {
+            StringBuilder sb = new StringBuilder();
+            for (int k = 0; k < parts.size(); k++) {
+                if (progress != null) progress.update("Reading part " + (k + 1) + " of " + parts.size() + "…");
+                sb.append(chat(c, "You take careful notes on part of a talk. " + rules
+                                + " Output short bullet notes: every main point, every Quran verse or hadith that was actually quoted (with its reference only if it was said), and any advice or instruction.",
+                        parts.get(k), 900, progress)).append("\n\n");
+            }
+            notes = sb.toString();
+        }
+        if (progress != null) progress.update("Writing the summary…");
+        String system = "You summarise a talk (a Friday khutbah, a lecture or a conversation) for someone who wants to remember it. " + rules
+                + " Format exactly like this, in " + language + ":\n"
+                + "## <a short title for the talk>\n"
+                + "<two or three sentences: what the talk was about>\n"
+                + "## <heading meaning 'Main points'>\n• point\n• point\n"
+                + "## <heading meaning 'Quran and hadith mentioned'>\n• only those actually quoted; leave this section out if none\n"
+                + "## <heading meaning 'What to do'>\n• practical advice or reminders given; leave out if none\n"
+                + "No other formatting, no bold, no tables.";
+        return chat(c, system, notes, 1500, progress);
     }
 
     /**
