@@ -123,6 +123,9 @@ public class LiveSetupActivity extends AppCompatActivity {
         // ---- Names and terms (Whisper spelling hints) ----
         content.addView(namesCard());
 
+        // ---- Friday khutbah reminder ----
+        content.addView(fridayCard());
+
         // ---- Cheat sheet ----
         content.addView(cheatSheetCard());
 
@@ -291,6 +294,34 @@ public class LiveSetupActivity extends AppCompatActivity {
                 OnlineEngine.setEnabled(this, !on);
                 render();
             }));
+        }
+        return card;
+    }
+
+    /** A quiet Friday reminder that opens the app in Khutbah mode, with a "Start listening" button. */
+    private LinearLayout fridayCard() {
+        LinearLayout card = card();
+        card.addView(title("Friday reminder"));
+        final boolean on = KhutbahReminder.isOn(this);
+        card.addView(note(on
+                ? "On: every Friday at " + KhutbahReminder.timeLabel(this) + ", a silent reminder. Tap it to open in Khutbah mode, or press Start listening."
+                : "A silent reminder every Friday before the khutbah. Tap it and the app opens in Khutbah mode, ready to start."));
+        card.addView(spaced(button(on ? "Turn off" : "Turn on", !on, v -> {
+            if (!on && android.os.Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 801);
+            }
+            KhutbahReminder.set(getApplicationContext(), !on, KhutbahReminder.minutes(this));
+            render();
+        })));
+        if (on) {
+            card.addView(spaced(button("Change time (" + KhutbahReminder.timeLabel(this) + ")", false, v -> {
+                int m = KhutbahReminder.minutes(this);
+                new android.app.TimePickerDialog(this, (picker, h, min) -> {
+                    KhutbahReminder.set(getApplicationContext(), true, h * 60 + min);
+                    render();
+                }, m / 60, m % 60, false).show();
+            })));
         }
         return card;
     }

@@ -193,6 +193,17 @@ public class SessionStore {
         return sb.toString().trim();
     }
 
+    /** Like transcript(), but with the time of each line, so answers can point to when something was said. */
+    public static String timedTranscript(Session s) {
+        StringBuilder sb = new StringBuilder();
+        for (Line l : s.lines) {
+            if (l.translation == null || l.translation.startsWith("⋯")) continue;
+            if (!l.time.isEmpty()) sb.append('[').append(l.time).append("] ");
+            sb.append(l.translation).append('\n');
+        }
+        return sb.toString().trim();
+    }
+
     static void writeFile(File f, String text) {
         try (java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
             out.write(text.getBytes(StandardCharsets.UTF_8));

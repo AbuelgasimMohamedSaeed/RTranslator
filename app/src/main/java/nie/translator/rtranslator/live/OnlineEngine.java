@@ -377,6 +377,66 @@ public class OnlineEngine {
     }
 
     /**
+     * Answers a question about a saved session, using only what was said in it (with times).
+     * Long sessions: only the parts that share the most words with the question are sent. Background thread only.
+     */
+    public static String ask(Context c, String transcript, String summary, String question, Progress progress) throws Exception {
+        String material = transcript;
+        if (material.length() > 12000) material = relevantParts(transcript, question, 12000);
+        String system = "You answer questions about a talk (khutbah, lecture or conversation) from its live transcript. "
+                + "Answer in the same language as the question. Use ONLY the transcript (and the summary, if given). "
+                + "Quote the time in [brackets] where the point was said, when it is there. "
+                + "If the transcript doesn't contain the answer, say clearly that it wasn't mentioned. Never answer from general knowledge, "
+                + "and never add verses or hadith that weren't said. The transcript comes from speech recognition and may contain mistakes. Keep it short and clear.";
+        String user = (summary == null || summary.isEmpty() ? "" : "SUMMARY:\n" + summary + "\n\n")
+                + "TRANSCRIPT" + (material.length() < transcript.length() ? " (the most relevant parts)" : "") + ":\n" + material
+                + "\n\nQUESTION: " + question;
+        return chat(c, system, user, 900, progress);
+    }
+
+    /** Splits the transcript into blocks and keeps the ones sharing the most words with the question, in time order. */
+    static String relevantParts(String transcript, String question, int limit) {
+        String[] lines = transcript.split("\n");
+        java.util.ArrayList<String> blocks = new java.util.ArrayList<>();
+        StringBuilder b = new StringBuilder();
+        for (String l : lines) {
+            if (b.length() + l.length() > 1200 && b.length() > 0) {
+                blocks.add(b.toString());
+                b.setLength(0);
+            }
+            b.append(l).append('\n');
+        }
+        if (b.length() > 0) blocks.add(b.toString());
+        java.util.HashSet<String> words = new java.util.HashSet<>();
+        for (String w : CheatSheet.normalizeArabic(question.toLowerCase(java.util.Locale.ROOT)).split("[^\\p{L}\\p{N}]+")) {
+            if (w.length() >= 3) words.add(w);
+        }
+        final double[] score = new double[blocks.size()];
+        for (int i = 0; i < blocks.size(); i++) {
+            String norm = CheatSheet.normalizeArabic(blocks.get(i).toLowerCase(java.util.Locale.ROOT));
+            for (String w : words) if (norm.contains(w)) score[i] += 1;
+        }
+        Integer[] order = new Integer[blocks.size()];
+        for (int i = 0; i < order.length; i++) order[i] = i;
+        java.util.Arrays.sort(order, (x, y) -> Double.compare(score[y], score[x]));
+        java.util.TreeSet<Integer> keep = new java.util.TreeSet<>();
+        int total = 0;
+        for (int i : order) {
+            if (total + blocks.get(i).length() > limit) continue;
+            keep.add(i);
+            total += blocks.get(i).length();
+        }
+        StringBuilder out = new StringBuilder();
+        int prev = -2;
+        for (int i : keep) {
+            if (prev >= 0 && i != prev + 1) out.append("…\n");
+            out.append(blocks.get(i));
+            prev = i;
+        }
+        return out.toString().trim();
+    }
+
+    /**
      * Arabic that was heard and strongly matches the Quran or a hadith: fix ONLY the spelling of the words that were said.
      * Never adds, removes or reorders words; when unsure it returns the text unchanged. Call from a background thread.
      */

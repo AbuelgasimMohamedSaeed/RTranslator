@@ -23,6 +23,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <!--<uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -89,6 +90,11 @@
             android:exported="false"
             android:screenOrientation="portrait" />
         <activity
+            android:name="nie.translator.rtranslator.live.AskActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize|stateVisible" />
+        <activity
             android:name="nie.translator.rtranslator.live.SummaryActivity"
             android:exported="false"
             android:screenOrientation="portrait" />
@@ -130,6 +136,13 @@
         <service android:name="nie.translator.rtranslator.voice_translation._walkie_talkie_mode._walkie_talkie.WalkieTalkieService"
             android:foregroundServiceType="dataSync|microphone"/>
         <service android:name="nie.translator.rtranslator.GeneralService" />
+        <receiver android:name="nie.translator.rtranslator.live.KhutbahReminder"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <service android:name="nie.translator.rtranslator.live.LiveService"
             android:exported="false"
             android:foregroundServiceType="microphone|mediaProjection" />

@@ -126,6 +126,9 @@ public class LiveActivity extends AppCompatActivity {
     private boolean phoneSound = false;
     private boolean waitingForPhoneSound = false;
     private String lastShownLine = "";
+    private final SpeakerGuess speakers = new SpeakerGuess();
+    private int currentSpeaker = 0;
+    private static final int[] SPEAKER_COLORS = {0xFFD4AF5F, 0xFF5BC0BE, 0xFFE08FA8, 0xFF9C8CF0};
     // Auto-stop: after this long with no speech heard, the session stops and is saved (all types)
     private static final long SILENCE_STOP_MILLIS = 15 * 60 * 1000L;
     private volatile long lastHeardAt = 0;
@@ -145,6 +148,7 @@ public class LiveActivity extends AppCompatActivity {
         final float[] audio;
         final long capturedAt;
         final ArrayList<CustomLocale> langs;
+        volatile int speaker;   // Friends mode: who is speaking (by voice pitch), 0 = unknown
         Piece(float[] audio, long capturedAt, ArrayList<CustomLocale> langs) {
             this.audio = audio; this.capturedAt = capturedAt; this.langs = langs;
         }
@@ -206,6 +210,7 @@ public class LiveActivity extends AppCompatActivity {
         String reference = "";   // e.g. "Quran 3:102" when the spelling was checked against it
         boolean untranslated;   // skipped by catch-up: shows the original text
         boolean unclear;        // Whisper wasn't sure what was said: marked so it isn't trusted blindly
+        int speaker;            // Friends mode: 1, 2, 3… (0 = not shown)
 
         Line(String original, CustomLocale language, long capturedAt) {
             this.original = original;
@@ -281,6 +286,8 @@ public class LiveActivity extends AppCompatActivity {
         }, "cheatsheet").start();
 
         LiveService.setListener(serviceListener);
+        KhutbahReminder.schedule(getApplicationContext());   // keeps the Friday reminder set
+        main.post(() -> handleLaunch(getIntent()));
         updater = new UpdateChecker(this);
         if (savedInstanceState == null) updater.check(false);   // quietly look for a new version on GitHub
     }
@@ -337,6 +344,34 @@ public class LiveActivity extends AppCompatActivity {
         }
         // outside the app while listening: the latest line floats over other apps (if turned on)
         if (listening && !isChangingConfigurations()) FloatingSubtitles.show(this, lastShownLine);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleLaunch(intent);
+    }
+
+    /** Opened from the Friday reminder: switch to Khutbah mode, and start if "Start listening" was pressed. */
+    private void handleLaunch(Intent intent) {
+        if (intent == null || destroyed) return;
+        String wanted = intent.getStringExtra(KhutbahReminder.EXTRA_PRESET);
+        if (wanted == null) return;
+        boolean autostart = intent.getBooleanExtra(KhutbahReminder.EXTRA_AUTOSTART, false);
+        intent.removeExtra(KhutbahReminder.EXTRA_PRESET);   // only once, not again on rotate or return
+        intent.removeExtra(KhutbahReminder.EXTRA_AUTOSTART);
+        if (listening) return;   // already listening: leave it alone
+        try {
+            preset = Preset.valueOf(wanted);
+        } catch (Exception e) {
+            return;
+        }
+        prefs().edit().putString("preset", preset.name()).apply();
+        loadLanguages();
+        refreshTopBar();
+        refreshSetupBanner();
+        if (autostart) main.postDelayed(() -> { if (!listening && !destroyed) startListening(); }, 700);
     }
 
     @Override
@@ -430,6 +465,7 @@ public class LiveActivity extends AppCompatActivity {
         paused = false;
         lastShownLine = "";
         FloatingSubtitles.newSession();
+        if (lines.isEmpty()) speakers.reset();
         lastHeardAt = System.currentTimeMillis();
         main.removeCallbacks(silenceCheck);
         main.postDelayed(silenceCheck, 60 * 1000L);
@@ -677,6 +713,8 @@ public class LiveActivity extends AppCompatActivity {
         if (pieceInWhisper != null || waitingPieces.isEmpty() || recognizer == null) return;
         final Piece p = waitingPieces.pollFirst();
         pieceInWhisper = p;
+        // Friends mode: guess the speaker from the voice pitch, off the main thread, before Whisper runs
+        if (preset == Preset.FRIENDS) runInBackground(speechWorker, () -> p.speaker = speakers.assign(p.audio));
         // safety net: if Whisper never answers for this piece, don't let the whole session freeze
         main.removeCallbacks(whisperWatchdog);
         main.postDelayed(whisperWatchdog, 30000);
@@ -976,6 +1014,7 @@ public class LiveActivity extends AppCompatActivity {
     private long takePending() {
         main.removeCallbacks(whisperWatchdog);
         long t = pieceInWhisper != null ? pieceInWhisper.capturedAt : System.currentTimeMillis();
+        currentSpeaker = pieceInWhisper != null ? pieceInWhisper.speaker : 0;
         pieceInWhisper = null;
         updateBacklog();
         if (listening) sendNextPiece();
@@ -1037,6 +1076,7 @@ public class LiveActivity extends AppCompatActivity {
 
         Line line = new Line(text, language, capturedAt);
         line.unclear = unclear;
+        line.speaker = preset == Preset.FRIENDS ? currentSpeaker : 0;
         addOriginal(line);
 
         boolean sameAsOutput = !preset.translate || (target != null && language.equalsLanguage(target));
@@ -1649,6 +1689,7 @@ public class LiveActivity extends AppCompatActivity {
     private void appendToSession(Line line) {
         StringBuilder sb = new StringBuilder();
         sb.append("[").append(clock.format(new Date(line.capturedAt))).append("] ");
+        if (line.speaker > 0) sb.append("Speaker ").append(line.speaker).append(": ");
         if (preset.translate && line.translation != null && !line.translation.equals(line.original)) {
             sb.append(line.translation).append("\n    (").append(line.language.getCode()).append(") ").append(line.original);
         } else {
@@ -1843,7 +1884,20 @@ public class LiveActivity extends AppCompatActivity {
             Line line = lines.get(position);
             boolean latest = position == lines.size() - 1;
             String shown = line.translation != null ? line.translation : "…";
-            if (line.unclear && line.translation != null && !line.isMarker) {
+            if (line.speaker > 0 && line.translation != null && !line.isMarker) {
+                // a coloured dot and number before the line: who said it (best guess from the voice)
+                String tag = "● " + line.speaker + "   ";
+                String note = line.unclear ? (SessionStore.hasArabic(shown) ? "  · غير واضح" : "  · unclear") : "";
+                android.text.SpannableString sp = new android.text.SpannableString(tag + shown + note);
+                int color = SPEAKER_COLORS[(line.speaker - 1) % SPEAKER_COLORS.length];
+                sp.setSpan(new android.text.style.ForegroundColorSpan(color), 0, tag.length(), 0);
+                sp.setSpan(new android.text.style.RelativeSizeSpan(0.6f), 0, tag.length(), 0);
+                if (!note.isEmpty()) {
+                    sp.setSpan(new android.text.style.RelativeSizeSpan(0.55f), sp.length() - note.length(), sp.length(), 0);
+                    sp.setSpan(new android.text.style.ForegroundColorSpan(Ui.GOLD_DARK), sp.length() - note.length(), sp.length(), 0);
+                }
+                holder.text.setText(sp);
+            } else if (line.unclear && line.translation != null && !line.isMarker) {
                 // a quiet gold note after the line: the speech wasn't clear, so read it with care
                 String note = SessionStore.hasArabic(shown) ? "  · غير واضح" : "  · unclear";
                 android.text.SpannableString sp = new android.text.SpannableString(shown + note);

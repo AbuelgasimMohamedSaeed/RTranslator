@@ -113,6 +113,8 @@ public class SessionActivity extends AppCompatActivity {
         Ui.menu(anchor,
                 new Ui.MenuItem(nie.translator.rtranslator.R.drawable.ic_lt_spark, "AI summary", "Main points, verses, what to do", 0, () ->
                         startActivity(new android.content.Intent(this, SummaryActivity.class).putExtra("file", session.file.getAbsolutePath()))),
+                new Ui.MenuItem(nie.translator.rtranslator.R.drawable.ic_lt_chat, "Ask this session", "e.g. What did he say about zakat?", 0, () ->
+                        startActivity(new android.content.Intent(this, AskActivity.class).putExtra("file", session.file.getAbsolutePath()))),
                 new Ui.MenuItem(nie.translator.rtranslator.R.drawable.ic_lt_copy, "Copy", "The whole session", 0, () -> copy(session.text.trim(), "Copied")),
                 new Ui.MenuItem(nie.translator.rtranslator.R.drawable.ic_lt_share, "Share", "As a .txt file", 0, () -> startActivity(SessionStore.shareIntent(this, one))),
                 new Ui.MenuItem(nie.translator.rtranslator.R.drawable.ic_lt_download, "Download", "Text, PDF or subtitles (SRT)", 0, this::showDownload),
