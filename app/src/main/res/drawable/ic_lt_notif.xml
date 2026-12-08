@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- status bar icon: the app's speech bubble with two subtitle lines (white, single colour) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+        android:pathData="M6,3 H18 A3,3 0 0 1 21,6 V13 A3,3 0 0 1 18,16 H10 L5.5,20 L6.3,16 H6 A3,3 0 0 1 3,13 V6 A3,3 0 0 1 6,3 Z M7,7.2 V8.8 H17 V7.2 Z M7,10.7 V12.3 H13 V10.7 Z" />
+</vector>

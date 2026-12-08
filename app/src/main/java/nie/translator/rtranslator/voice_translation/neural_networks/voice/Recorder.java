@@ -127,6 +127,21 @@ public class Recorder {
     private volatile int softCutAfterMillis = -1;
     private static final int SOFT_CUT_GAP_MILLIS = 200;
 
+    // Live Translator: when set, new recorders capture the sound playing on this phone (videos, live streams)
+    // instead of the microphone. Needs Android 10+ and the user's screen-sound permission (MediaProjection).
+    @Nullable
+    private static volatile android.media.projection.MediaProjection playbackCapture;
+    private boolean capturingPlayback = false;
+
+    public static void setPlaybackCapture(@Nullable android.media.projection.MediaProjection projection) {
+        playbackCapture = projection;
+    }
+
+    /** True when this recorder listens to the phone's own sound instead of the microphone. */
+    public boolean isCapturingPlayback() {
+        return capturingPlayback;
+    }
+
     public void setSoftCut(int softCutAfterMillis) {
         this.softCutAfterMillis = softCutAfterMillis;
     }
@@ -486,7 +501,34 @@ public class Recorder {
                 continue;
             }
             this.sampleRate = sampleRate;
-            AudioRecord audioRecord = new AudioRecord(MediaRecorder.AudioSource.MIC, sampleRate, CHANNEL, ENCODING, minSizeInBytes);   //the option MIC produce better results than the option VOICE_RECOGNITION
+            AudioRecord audioRecord = null;
+            android.media.projection.MediaProjection projection = playbackCapture;
+            if (projection != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    android.media.AudioPlaybackCaptureConfiguration config = new android.media.AudioPlaybackCaptureConfiguration.Builder(projection)
+                            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                            .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                            .build();
+                    audioRecord = new AudioRecord.Builder()
+                            .setAudioFormat(new AudioFormat.Builder().setEncoding(ENCODING).setSampleRate(sampleRate).setChannelMask(CHANNEL).build())
+                            .setBufferSizeInBytes(minSizeInBytes * 2)
+                            .setAudioPlaybackCaptureConfig(config)
+                            .build();
+                    capturingPlayback = audioRecord.getState() == AudioRecord.STATE_INITIALIZED;
+                    if (!capturingPlayback) {
+                        audioRecord.release();
+                        audioRecord = null;
+                    }
+                } catch (Exception e) {
+                    Log.e(TAG, "phone sound capture failed, using the microphone", e);
+                    audioRecord = null;
+                    capturingPlayback = false;
+                }
+            }
+            if (audioRecord == null) {
+                audioRecord = new AudioRecord(MediaRecorder.AudioSource.MIC, sampleRate, CHANNEL, ENCODING, minSizeInBytes);   //the option MIC produce better results than the option VOICE_RECOGNITION
+            }
             //audioRecord.setPreferredDevice()
             if (audioRecord.getState() == AudioRecord.STATE_INITIALIZED) {
                 int minReadSize = (minSizeInBytes/4)*2;

@@ -19,6 +19,9 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.projection.MediaProjection;
+import android.media.projection.MediaProjectionManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -71,6 +74,8 @@ public class LiveActivity extends AppCompatActivity {
     private static final String TAG = "LiveTranslator";
     private static final String PREFS = "live_translator";
     private static final int REQUEST_MIC = 701;
+    private static final int REQUEST_PHONE_SOUND = 702;
+    private static final int REQUEST_NOTIFICATIONS = 703;
 
     private static final int PRE_ROLL_MILLIS = 250;         // audio kept from just before speech starts
     // Catch-up: if this many pieces are waiting for Whisper, or this many for the translator,
@@ -117,6 +122,9 @@ public class LiveActivity extends AppCompatActivity {
     private CustomLocale target;
     private boolean listening = false;
     private boolean paused = false;
+    // Listen from: the microphone (people in the room) or the phone's own sound (videos, live streams)
+    private boolean phoneSound = false;
+    private boolean waitingForPhoneSound = false;
     // Pieces of speech waiting for Whisper. We send them one at a time so they always come back in order.
     private static class Piece {
         final float[] audio;
@@ -253,6 +261,7 @@ public class LiveActivity extends AppCompatActivity {
         // get the newest cheat sheet from GitHub in the background (the built-in copy works meanwhile)
         new Thread(() -> CheatSheet.refresh(getApplicationContext())).start();
 
+        LiveService.setListener(serviceListener);
         updater = new UpdateChecker(this);
         if (savedInstanceState == null) updater.check(false);   // quietly look for a new version on GitHub
     }
@@ -301,8 +310,9 @@ public class LiveActivity extends AppCompatActivity {
     @Override
     protected void onStop() {
         super.onStop();
-        // Android blocks the mic for apps in the background, so we pause instead of recording silence.
-        if (listening && !paused && !isChangingConfigurations()) {
+        // The background service keeps the subtitles going. Without it, Android would block the mic,
+        // so then we pause instead of recording silence.
+        if (listening && !paused && !isChangingConfigurations() && !LiveService.isRunning()) {
             togglePause();
             setStatus("Paused — the app was closed. Tap ▶ to continue", 0xFFE0A100);
         }
@@ -312,6 +322,9 @@ public class LiveActivity extends AppCompatActivity {
     protected void onDestroy() {
         destroyed = true;
         if (listening) stopListening();
+        LiveService.setListener(null);
+        LiveService.stop(this);
+        Recorder.setPlaybackCapture(null);
         main.removeCallbacksAndMessages(null);   // nothing scheduled may run after the screen is gone
         speechWorker.shutdownNow();
         translateWorker.shutdownNow();
@@ -345,9 +358,25 @@ public class LiveActivity extends AppCompatActivity {
         }
         skipOnlineOffer = false;
 
-        if (recorder == null) {
-            recorder = new Recorder(global, false, voiceCallback, null, global.getVad());
+        boolean wantPhone = phoneSound && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q;
+        if (wantPhone && LiveService.projection() == null) {
+            askForPhoneSound();   // comes back here once Android allows it
+            return;
         }
+        askForNotificationsOnce();
+        if (!wantPhone) LiveService.start(this, false, 0, null, notificationTitle());
+
+        // the recorder's source is fixed when it is made: make a new one if the source changed
+        if (recorder != null && recorder.isCapturingPlayback() != wantPhone) {
+            recorder.destroy();
+            recorder = null;
+        }
+        if (recorder == null) {
+            Recorder.setPlaybackCapture(wantPhone ? LiveService.projection() : null);
+            recorder = new Recorder(global, false, voiceCallback, null, global.getVad());
+            Recorder.setPlaybackCapture(null);
+        }
+        boolean phoneSoundWorks = wantPhone && recorder.isCapturingPlayback();
         recorder.setLiveOverrides(preset.maxPiece, preset.pause, PRE_ROLL_MILLIS);
         recorder.setSoftCut(preset.softCut);
         recognizer.addCallback(singleListener);
@@ -380,15 +409,95 @@ public class LiveActivity extends AppCompatActivity {
         pauseButton.setImageResource(R.drawable.ic_lt_pause);
         startPulse(true);
         scheduleDim();
-        emptyHint.setText("Listening…\nThe first line appears a few seconds after the speaker starts.");
+        emptyHint.setText(phoneSoundWorks
+                ? "Listening to the phone's sound…\nPlay the video or live stream. You can switch to it: the subtitles keep going."
+                : "Listening…\nThe first line appears a few seconds after the speaker starts.");
         emptyHint.setVisibility(View.VISIBLE);
-        setStatus(listeningLabel(), 0xFF2ECC71);
+        if (wantPhone && !phoneSoundWorks) {
+            setStatus("Phone sound didn't start — listening with the microphone", 0xFFE0A100);
+        } else {
+            setStatus(listeningLabel(), 0xFF2ECC71);
+        }
+    }
+
+    /** Opens Android's "allow this app to capture sound" window (needed for the phone's own sound). */
+    private void askForPhoneSound() {
+        MediaProjectionManager m = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+        if (m == null) {
+            Toast.makeText(this, "This phone can't share its sound", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Intent i;
+        if (Build.VERSION.SDK_INT >= 34) {   // whole screen, so the sound of every app is included
+            i = m.createScreenCaptureIntent(android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay());
+        } else {
+            i = m.createScreenCaptureIntent();
+        }
+        try {
+            startActivityForResult(i, REQUEST_PHONE_SOUND);
+            Toast.makeText(this, "Only the sound is used. Nothing on the screen is recorded.", Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "This phone can't share its sound", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_PHONE_SOUND) return;
+        if (resultCode == RESULT_OK && data != null) {
+            waitingForPhoneSound = true;
+            setStatus("Connecting to the phone's sound…", 0xFFE0A100);
+            LiveService.start(this, true, resultCode, data, notificationTitle());
+        } else {
+            setStatus("Phone sound not allowed. Choose Microphone, or tap Start and allow it", 0xFFE0A100);
+        }
+    }
+
+    private final LiveService.Listener serviceListener = new LiveService.Listener() {
+        @Override
+        public void onCaptureReady(MediaProjection projection) {
+            if (destroyed || !waitingForPhoneSound) return;
+            waitingForPhoneSound = false;
+            if (projection == null) {
+                LiveService.stop(LiveActivity.this);
+                setStatus("This phone didn't share its sound. Try Microphone instead", 0xFFE0475B);
+                return;
+            }
+            skipOnlineOffer = true;   // already answered before the permission window
+            startListening();
+        }
+
+        @Override
+        public void onStopRequested() {
+            if (destroyed) return;
+            if (listening) stopListening(); else LiveService.stop(LiveActivity.this);
+        }
+    };
+
+    /** Android 13+: the background notification needs permission. Asked once; the app works without it. */
+    private void askForNotificationsOnce() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;
+        if (prefs().getBoolean("askedNotifications", false)) return;
+        prefs().edit().putBoolean("askedNotifications", true).apply();
+        ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQUEST_NOTIFICATIONS);
+    }
+
+    private String notificationTitle() {
+        return preset.title + (phoneSound ? " · Phone sound" : "");
     }
 
     private void stopListening() {
         listening = false;
         paused = false;
+        waitingForPhoneSound = false;
         if (recorder != null) recorder.stop();
+        if (recorder != null && recorder.isCapturingPlayback()) {   // its sound permission ends now
+            recorder.destroy();
+            recorder = null;
+        }
+        LiveService.stop(this);
         if (recognizer != null) {
             recognizer.stop();   // drop pieces not yet transcribed
             recognizer.removeCallback(singleListener);
@@ -426,6 +535,7 @@ public class LiveActivity extends AppCompatActivity {
             startPulse(false);
             undim();
             setStatus("Paused", 0xFFE0A100);
+            LiveService.update(this, notificationTitle(), "Paused");
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         } else {
             recorder.start();
@@ -1031,6 +1141,7 @@ public class LiveActivity extends AppCompatActivity {
         long lag = System.currentTimeMillis() - line.capturedAt;
         lagText.setText(String.format(Locale.US, "~%.1fs after speech", lag / 1000f));
         appendToSession(line);
+        if (listening && line.translation != null) LiveService.update(this, notificationTitle(), line.translation);
         if (!listening && pendingExport != null && !translating && translationQueue.isEmpty()) {
             exportFinished(pendingExport);
         }
@@ -1148,6 +1259,14 @@ public class LiveActivity extends AppCompatActivity {
             input = spokenNames();
             inputNote = OnlineEngine.isEnabled(this) ? "Only these languages" : "Offline listens for up to 2 languages";
         }
+        box[0].addView(Ui.pressCard(this, phoneSound ? R.drawable.ic_lt_phone : R.drawable.ic_lt_mic,
+                "LISTEN FROM\n" + (phoneSound ? "Phone sound" : "Microphone"),
+                phoneSound ? "Videos and live streams playing on this phone" : "People speaking in the room", false, () -> {
+                    sheet.dismiss();
+                    pickSource();
+                }));
+        View gap = new View(this);
+        box[0].addView(gap, new LinearLayout.LayoutParams(1, dp(10)));
         box[0].addView(Ui.pressCard(this, R.drawable.ic_lt_mic, "LISTEN FOR (Input)\n" + input, inputNote, false, () -> {
             sheet.dismiss();
             pickInput();
@@ -1175,6 +1294,39 @@ public class LiveActivity extends AppCompatActivity {
         note.setPadding(0, dp(14), 0, 0);
         box[0].addView(note);
         sheet.show();
+    }
+
+    /** Microphone or the phone's own sound. Saved for all types. */
+    private void pickSource() {
+        LinearLayout[] box = new LinearLayout[1];
+        final android.app.Dialog sheet = Ui.sheet(this, "Listen from", box);
+        box[0].addView(Ui.pressCard(this, R.drawable.ic_lt_mic, "Microphone", "Khutbah, lectures, friends: people in the room", !phoneSound, () -> {
+            setSource(false);
+            sheet.dismiss();
+        }));
+        View gap = new View(this);
+        box[0].addView(gap, new LinearLayout.LayoutParams(1, dp(10)));
+        boolean supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q;
+        box[0].addView(Ui.pressCard(this, R.drawable.ic_lt_phone, "Phone sound",
+                supported ? "YouTube, live streams, recorded lectures playing on this phone" : "Needs Android 10 or newer", phoneSound, () -> {
+                    if (!supported) {
+                        Toast.makeText(this, "Phone sound needs Android 10 or newer", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    setSource(true);
+                    sheet.dismiss();
+                }));
+        TextView note = Ui.text(this, "Phone sound: Android asks for permission each time you press Start. "
+                + "Some apps (calls, Netflix) block their sound from being shared.", 12, Ui.DIM, false);
+        note.setPadding(dp(4), dp(14), dp(4), 0);
+        box[0].addView(note);
+        sheet.show();
+    }
+
+    private void setSource(boolean phone) {
+        phoneSound = phone;
+        prefs().edit().putString("listenFrom", phone ? "phone" : "mic").apply();
+        refreshTopBar();
     }
 
     private String spokenNames() {
@@ -1313,6 +1465,9 @@ public class LiveActivity extends AppCompatActivity {
                 new Ui.MenuItem(R.drawable.ic_lt_history, "History", "All saved sessions", 0, () -> startActivity(new Intent(this, HistoryActivity.class))),
                 new Ui.MenuItem(R.drawable.ic_lt_textsize, "Text size", null, 0, this::showTextSize),
                 new Ui.MenuItem(R.drawable.ic_lt_globe, "Languages", describeLanguages(), 0, this::showLanguageSheet),
+                new Ui.MenuItem(phoneSound ? R.drawable.ic_lt_phone : R.drawable.ic_lt_mic, "Listen from", phoneSound ? "Phone sound" : "Microphone", 0, () -> {
+                    if (listening) Toast.makeText(this, "Stop first to change this", Toast.LENGTH_SHORT).show(); else pickSource();
+                }),
                 new Ui.MenuItem(R.drawable.ic_lt_notebook, "Cheat sheet", lines + " lines · Quran and hadith check", 0, this::openSettings),
                 new Ui.MenuItem(R.drawable.ic_lt_sliders, "Setup", "Online key, speed, packs", 0, this::openSettings),
                 null,
@@ -1416,6 +1571,7 @@ public class LiveActivity extends AppCompatActivity {
             preset = Preset.LECTURE;
         }
         textSizeSp = p.getFloat("textSize", 28f);
+        phoneSound = "phone".equals(p.getString("listenFrom", "mic"));
         loadLanguages();
     }
 
@@ -1453,6 +1609,14 @@ public class LiveActivity extends AppCompatActivity {
     private void refreshTopBar() {
         modeButton.setText(preset.title);
         languageButton.setText(describeLanguages());
+        // a small phone mark on the language chip when listening to the phone's own sound
+        android.graphics.drawable.Drawable mark = null;
+        if (phoneSound) {
+            mark = ContextCompat.getDrawable(this, R.drawable.ic_lt_phone);
+            if (mark != null) mark.setBounds(0, 0, dp(15), dp(15));
+        }
+        languageButton.setCompoundDrawablesRelative(mark, null, null, null);
+        languageButton.setCompoundDrawablePadding(dp(6));
         originalBar.setVisibility(preset.translate ? View.VISIBLE : View.GONE);
     }
 
@@ -1471,7 +1635,8 @@ public class LiveActivity extends AppCompatActivity {
     }
 
     private String listeningLabel() {
-        return OnlineEngine.usable(this) ? "Listening · Online" : "Listening · Offline";
+        String where = phoneSound && recorder != null && recorder.isCapturingPlayback() ? " · Phone sound" : "";
+        return (OnlineEngine.usable(this) ? "Listening · Online" : "Listening · Offline") + where;
     }
 
     private void setStatus(String text, int color) {

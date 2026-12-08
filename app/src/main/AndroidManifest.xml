@@ -21,6 +21,7 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <!--<uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -124,6 +125,9 @@
         <service android:name="nie.translator.rtranslator.voice_translation._walkie_talkie_mode._walkie_talkie.WalkieTalkieService"
             android:foregroundServiceType="dataSync|microphone"/>
         <service android:name="nie.translator.rtranslator.GeneralService" />
+        <service android:name="nie.translator.rtranslator.live.LiveService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|mediaProjection" />
         <service android:name=".downloader.DownloaderService"
             android:foregroundServiceType="dataSync" />
 
