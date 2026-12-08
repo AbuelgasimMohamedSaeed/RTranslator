@@ -130,10 +130,12 @@ public class LiveService extends Service {
         boolean phoneSound = intent.getBooleanExtra(EXTRA_PHONE_SOUND, false) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q;
         Notification n = build(this, intent.getStringExtra(EXTRA_TITLE), phoneSound ? "Listening to the phone's sound" : "Listening");
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 int type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
                 if (phoneSound) type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
                 startForeground(NOTIFICATION_ID, n, type);
+            } else if (phoneSound) {   // Android 10 has no microphone type yet
+                startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
             } else {
                 startForeground(NOTIFICATION_ID, n);
             }
@@ -183,7 +185,7 @@ public class LiveService extends Service {
 
     private static Notification build(Context c, @Nullable String title, @Nullable String text) {
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null && nm.getNotificationChannel(CHANNEL) == null) {
+        if (nm != null && nm.getNotificationChannel(CHANNEL) == null) {
             NotificationChannel ch = new NotificationChannel(CHANNEL, "Live subtitles", NotificationManager.IMPORTANCE_LOW);
             ch.setDescription("Shows the latest line while the app listens in the background");
             ch.setShowBadge(false);
