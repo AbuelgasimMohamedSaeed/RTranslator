@@ -125,6 +125,20 @@ public class LiveActivity extends AppCompatActivity {
     // Listen from: the microphone (people in the room) or the phone's own sound (videos, live streams)
     private boolean phoneSound = false;
     private boolean waitingForPhoneSound = false;
+    // Auto-stop: after this long with no speech heard, the session stops and is saved (all types)
+    private static final long SILENCE_STOP_MILLIS = 15 * 60 * 1000L;
+    private volatile long lastHeardAt = 0;
+    private final Runnable silenceCheck = new Runnable() {
+        @Override
+        public void run() {
+            if (!listening || destroyed) return;
+            if (System.currentTimeMillis() - lastHeardAt >= SILENCE_STOP_MILLIS) {
+                autoStopForSilence();
+            } else {
+                main.postDelayed(this, 60 * 1000L);   // one cheap check a minute
+            }
+        }
+    };
     // Pieces of speech waiting for Whisper. We send them one at a time so they always come back in order.
     private static class Piece {
         final float[] audio;
@@ -259,7 +273,10 @@ public class LiveActivity extends AppCompatActivity {
         lagText.setOnClickListener(v -> refreshConnection());
 
         // get the newest cheat sheet from GitHub in the background (the built-in copy works meanwhile)
-        new Thread(() -> CheatSheet.refresh(getApplicationContext())).start();
+        new Thread(() -> {
+            CheatSheet.get(getApplicationContext());   // load now, off the main thread
+            CheatSheet.refresh(getApplicationContext());
+        }, "cheatsheet").start();
 
         LiveService.setListener(serviceListener);
         updater = new UpdateChecker(this);
@@ -400,6 +417,9 @@ public class LiveActivity extends AppCompatActivity {
 
         listening = true;
         paused = false;
+        lastHeardAt = System.currentTimeMillis();
+        main.removeCallbacks(silenceCheck);
+        main.postDelayed(silenceCheck, 60 * 1000L);
         recorder.start();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);   // phone won't lock mid-lecture
         startButton.setText("Stop");
@@ -418,6 +438,16 @@ public class LiveActivity extends AppCompatActivity {
         } else {
             setStatus(listeningLabel(), 0xFF2ECC71);
         }
+    }
+
+    /** 15 minutes with nothing heard: the talk is over (or Start was left on). Stop, save, tell quietly. */
+    private void autoStopForSilence() {
+        boolean hadLines = !lines.isEmpty();
+        stopListening();
+        String msg = hadLines ? "Stopped after 15 minutes of silence. The session is saved."
+                : "Stopped after 15 minutes of silence. Nothing was heard, so nothing was saved.";
+        setStatus(msg, 0xFFE0A100);
+        LiveService.notifyEnded(this, msg);
     }
 
     /** Opens Android's "allow this app to capture sound" window (needed for the phone's own sound). */
@@ -489,6 +519,7 @@ public class LiveActivity extends AppCompatActivity {
     }
 
     private void stopListening() {
+        main.removeCallbacks(silenceCheck);
         listening = false;
         paused = false;
         waitingForPhoneSound = false;
@@ -538,6 +569,7 @@ public class LiveActivity extends AppCompatActivity {
             LiveService.update(this, notificationTitle(), "Paused");
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         } else {
+            lastHeardAt = System.currentTimeMillis();
             recorder.start();
             pauseButton.setImageResource(R.drawable.ic_lt_pause);
             startPulse(true);
@@ -564,6 +596,7 @@ public class LiveActivity extends AppCompatActivity {
         @Override
         public void onVoiceStart() {
             super.onVoiceStart();
+            lastHeardAt = System.currentTimeMillis();
             main.post(() -> breatheOnce());
         }
 
@@ -631,12 +664,8 @@ public class LiveActivity extends AppCompatActivity {
         final Piece p = waitingPieces.pollFirst();
         pieceInWhisper = p;
         // safety net: if Whisper never answers for this piece, don't let the whole session freeze
-        main.postDelayed(() -> {
-            if (pieceInWhisper == p) {
-                Log.e(TAG, "Whisper timed out on a piece, moving on");
-                takePending();
-            }
-        }, 30000);
+        main.removeCallbacks(whisperWatchdog);
+        main.postDelayed(whisperWatchdog, 30000);
         if (OnlineEngine.usable(this)) {
             sendPieceOnline(p);
             return;
@@ -676,6 +705,7 @@ public class LiveActivity extends AppCompatActivity {
             return;
         }
         setConn(CONN_CHECKING, "Connecting…");
+        OnlineEngine.clearBackOff();
         final String key = OnlineEngine.getKey(this);
         new Thread(() -> {
             final boolean net = OnlineEngine.hasInternet(this);
@@ -853,6 +883,7 @@ public class LiveActivity extends AppCompatActivity {
                 main.post(() -> {
                     if (pieceInWhisper != p || !listening) return;
                     Log.e(TAG, "online speech failed: " + e.getMessage());
+                    OnlineEngine.backOff(e);
                     setStatus("Online failed (" + e.getMessage() + ") — using offline", 0xFFE0A100);
                     recognizeOffline(p);   // same piece, offline model
                 });
@@ -893,7 +924,15 @@ public class LiveActivity extends AppCompatActivity {
     }
 
     /** Whisper finished the current piece: returns when it was spoken, and sends the next one. */
+    private final Runnable whisperWatchdog = () -> {
+        if (pieceInWhisper != null) {
+            Log.e(TAG, "Whisper timed out on a piece, moving on");
+            takePending();
+        }
+    };
+
     private long takePending() {
+        main.removeCallbacks(whisperWatchdog);
         long t = pieceInWhisper != null ? pieceInWhisper.capturedAt : System.currentTimeMillis();
         pieceInWhisper = null;
         updateBacklog();
@@ -1029,6 +1068,7 @@ public class LiveActivity extends AppCompatActivity {
             } catch (final Exception e) {
                 main.post(() -> {
                     Log.e(TAG, "online translation failed: " + e.getMessage());
+                    OnlineEngine.backOff(e);
                     setStatus("Online translation failed (" + e.getMessage() + ") — using offline", 0xFFE0A100);
                     translateOffline(line);   // translating stays true until the offline result arrives
                 });

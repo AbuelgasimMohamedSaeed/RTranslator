@@ -51,6 +51,11 @@ public class UpdateChecker {
 
     /** @param userAsked true when started from the menu: then also say "you're up to date" or show errors. */
     public void check(final boolean userAsked) {
+        // quiet checks at most every 3 hours: saves data and battery when the app is opened often
+        android.content.SharedPreferences prefs = activity.getSharedPreferences("live_translator", android.content.Context.MODE_PRIVATE);
+        long now = System.currentTimeMillis();
+        if (!userAsked && now - prefs.getLong("lastUpdateCheck", 0) < 3 * 60 * 60 * 1000L) return;
+        prefs.edit().putLong("lastUpdateCheck", now).apply();
         new Thread(() -> {
             try {
                 HttpURLConnection c = (HttpURLConnection) new URL(LATEST_RELEASE).openConnection();
@@ -71,7 +76,9 @@ public class UpdateChecker {
                 if (assets != null) {
                     for (int i = 0; i < assets.length(); i++) {
                         JSONObject a = assets.getJSONObject(i);
-                        if (a.optString("name").endsWith(".apk")) {
+                        // only ever install files from this app's own GitHub releases
+                        if (a.optString("name").endsWith(".apk")
+                                && a.optString("browser_download_url").startsWith("https://github.com/AbuelgasimMohamedSaeed/RTranslator/releases/download/")) {
                             apkUrl = a.optString("browser_download_url");
                             apkSize = a.optLong("size");
                         }

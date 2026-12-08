@@ -86,9 +86,29 @@ public class OnlineEngine {
         return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
     }
 
+    // After an online failure, stay offline for a short while instead of making every piece wait
+    // for a slow or failing connection (that wait is what makes subtitles lag on bad Wi-Fi).
+    private static volatile long offlineUntil = 0;
+
+    /** Call when an online request failed. 429 (free limit) and 401 (bad key) wait longer. */
+    public static void backOff(Exception e) {
+        long ms = 45_000;
+        if (e instanceof OnlineException) {
+            int code = ((OnlineException) e).httpCode;
+            if (code == 429) ms = 60_000;
+            else if (code == 401 || code == 403) ms = 10 * 60_000;
+        }
+        offlineUntil = System.currentTimeMillis() + ms;
+    }
+
+    /** Tapping the status light tries online again right away. */
+    public static void clearBackOff() {
+        offlineUntil = 0;
+    }
+
     /** True when the next piece should go online. */
     public static boolean usable(Context c) {
-        return isEnabled(c) && hasInternet(c);
+        return isEnabled(c) && System.currentTimeMillis() >= offlineUntil && hasInternet(c);
     }
 
     // ---------------------------------------------------------------- key test
@@ -254,8 +274,8 @@ public class OnlineEngine {
 
     private static HttpURLConnection open(String path, String key) throws Exception {
         HttpURLConnection con = (HttpURLConnection) new URL(BASE + path).openConnection();
-        con.setConnectTimeout(8000);
-        con.setReadTimeout(20000);
+        con.setConnectTimeout(6000);    // a bad connection fails fast; the offline model takes over
+        con.setReadTimeout(15000);
         con.setRequestProperty("Authorization", "Bearer " + cleanKey(key));
         con.setRequestProperty("User-Agent", "LiveTranslator-Android");
         con.setRequestProperty("Accept", "application/json");

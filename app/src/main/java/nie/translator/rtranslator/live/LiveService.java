@@ -100,6 +100,40 @@ public class LiveService extends Service {
         }
     }
 
+    private static final String CHANNEL_ENDED = "live_ended";
+    private static final int ENDED_ID = 4712;
+
+    /** A silent note (no sound, no vibration) that a session ended by itself. */
+    public static void notifyEnded(Context c, String text) {
+        try {
+            NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (nm.getNotificationChannel(CHANNEL_ENDED) == null) {
+                NotificationChannel ch = new NotificationChannel(CHANNEL_ENDED, "Session ended", NotificationManager.IMPORTANCE_LOW);
+                ch.setDescription("Silent note when listening stops by itself");
+                ch.setSound(null, null);
+                ch.enableVibration(false);
+                ch.setShowBadge(false);
+                nm.createNotificationChannel(ch);
+            }
+            Intent open = new Intent(c, HistoryActivity.class).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            PendingIntent pi = PendingIntent.getActivity(c, 3, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            nm.notify(ENDED_ID, new NotificationCompat.Builder(c, CHANNEL_ENDED)
+                    .setSmallIcon(R.drawable.ic_lt_notif)
+                    .setColor(Ui.GOLD)
+                    .setContentTitle("Live Translator stopped")
+                    .setContentText(text)
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .setOnlyAlertOnce(true)
+                    .setPriority(NotificationCompat.PRIORITY_LOW)
+                    .build());
+        } catch (Exception e) {
+            Log.w(TAG, "ended note skipped", e);
+        }
+    }
+
     public static void stop(Context c) {
         if (!running && projection == null) return;
         c.stopService(new Intent(c, LiveService.class));

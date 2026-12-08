@@ -79,7 +79,7 @@
         service in background, inoltre così la rotazione sarà più fluida e per ora non abbiamo problemi ne per la rotazione ne per il ridimensionamento quando in finestra-->
         <activity
             android:name="nie.translator.rtranslator.voice_translation.VoiceTranslationActivity"
-            android:exported="true"
+            android:exported="false"
             android:launchMode="singleTask"
             android:configChanges="orientation|screenLayout|screenSize"
             android:windowSoftInputMode="adjustResize|stateHidden" />
@@ -104,16 +104,16 @@
             android:windowSoftInputMode="stateHidden" />
         <activity
             android:name="nie.translator.rtranslator.settings.SettingsActivity"
-            android:exported="true"
+            android:exported="false"
             android:launchMode="singleTask"
             android:label="@string/title_activity_settings" />
         <activity
             android:name="nie.translator.rtranslator.access.AccessActivity"
-            android:exported="true"
+            android:exported="false"
             android:launchMode="singleTask" />
         <activity android:name="nie.translator.rtranslator.GeneralActivity" />
         <activity android:name="nie.translator.rtranslator.tools.ImageActivity"
-            android:exported="true"
+            android:exported="false"
             android:launchMode="singleTask" />
         <activity
             android:name="nie.translator.rtranslator.voice_translation.FullScreenTextActivity"
