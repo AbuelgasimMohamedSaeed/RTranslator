@@ -127,6 +127,8 @@ public class LiveActivity extends AppCompatActivity {
     private boolean waitingForPhoneSound = false;
     private String lastShownLine = "";
     private SoundBars soundBars;   // moves with the sound being heard
+    private String heardLanguage = "";
+    private TextView heardText;   // the language of the last line heard, shown under the language button
     private final SpeakerGuess speakers = new SpeakerGuess();
     private int currentSpeaker = 0;
     private static final int[] SPEAKER_COLORS = {0xFFD4AF5F, 0xFF5BC0BE, 0xFFE08FA8, 0xFF9C8CF0};
@@ -237,6 +239,7 @@ public class LiveActivity extends AppCompatActivity {
         menuButton = findViewById(R.id.live_menu_button);
         statusText = findViewById(R.id.live_status_text);
         soundBars = findViewById(R.id.live_sound_bars);
+        heardText = findViewById(R.id.live_heard_language);
         lagText = findViewById(R.id.live_lag_text);
         statusDot = findViewById(R.id.live_status_dot);
         connBox = findViewById(R.id.live_conn);
@@ -575,6 +578,8 @@ public class LiveActivity extends AppCompatActivity {
 
     private void stopListening() {
         main.removeCallbacks(silenceCheck);
+        heardLanguage = "";
+        if (heardText != null) heardText.setVisibility(View.GONE);
         if (soundBars != null) {
             soundBars.stop();
             soundBars.setVisibility(View.GONE);
@@ -728,7 +733,7 @@ public class LiveActivity extends AppCompatActivity {
         final Piece p = waitingPieces.pollFirst();
         pieceInWhisper = p;
         // Friends mode: guess the speaker from the voice pitch, off the main thread, before Whisper runs
-        if (preset == Preset.FRIENDS) runInBackground(speechWorker, () -> p.speaker = speakers.assign(p.audio));
+        if (speakerLabelsOn() && !OnlineEngine.usable(this)) runInBackground(speechWorker, () -> p.speaker = speakers.assign(p.audio));
         // safety net: if Whisper never answers for this piece, don't let the whole session freeze
         main.removeCallbacks(whisperWatchdog);
         main.postDelayed(whisperWatchdog, 30000);
@@ -952,6 +957,10 @@ public class LiveActivity extends AppCompatActivity {
                     }
                 }
                 final OnlineEngine.Transcript t = first;
+                // speaker labels: one voice check per sentence part, so an interruption starts a new line
+                final java.util.ArrayList<String> groupTexts = new java.util.ArrayList<>();
+                final java.util.ArrayList<Integer> groupSpeakers = new java.util.ArrayList<>();
+                if (speakerLabelsOn() && !t.text.isEmpty()) splitBySpeaker(t, p.audio, groupTexts, groupSpeakers);
                 main.post(() -> {
                     if (destroyed || pieceInWhisper != p) return;   // timed out, session stopped or screen closed
                     long capturedAt = takePending();
@@ -960,13 +969,18 @@ public class LiveActivity extends AppCompatActivity {
                     if (t.text.length() > 12 && prompt.toLowerCase(Locale.ROOT).contains(t.text.toLowerCase(Locale.ROOT).replaceAll("[.,!?]+$", ""))) return;
                     CustomLocale lang = t.languageCode.isEmpty() ? (expected.isEmpty() ? null : expected.get(0)) : CustomLocale.getInstance(t.languageCode);
                     if (lang == null) return;
-                    accept(t.text, lang, capturedAt, t.unclear);
+                    if (groupTexts.size() > 1) {
+                        for (int g = 0; g < groupTexts.size(); g++) accept(groupTexts.get(g), lang, capturedAt, t.unclear, groupSpeakers.get(g));
+                    } else {
+                        accept(t.text, lang, capturedAt, t.unclear, groupSpeakers.isEmpty() ? currentSpeaker : groupSpeakers.get(0));
+                    }
                 });
             } catch (final Exception e) {
                 main.post(() -> {
                     if (pieceInWhisper != p || !listening) return;
                     Log.e(TAG, "online speech failed: " + e.getMessage());
                     OnlineEngine.backOff(e);
+                    if (speakerLabelsOn()) runInBackground(speechWorker, () -> p.speaker = speakers.assign(p.audio));
                     setStatus("Online failed (" + e.getMessage() + ") — using offline", 0xFFE0A100);
                     recognizeOffline(p);   // same piece, offline model
                 });
@@ -989,6 +1003,44 @@ public class LiveActivity extends AppCompatActivity {
             sb.append(last);
         }
         return sb.toString().trim();
+    }
+
+    /** Speaker labels: on by default for Friends, can be turned on for any type from the menu. */
+    private boolean speakerLabelsOn() {
+        return prefs().getBoolean(preset.name() + "_speakers", preset == Preset.FRIENDS);
+    }
+
+    /**
+     * Groups Whisper's sentence parts by voice: parts in a row from the same voice become one line,
+     * and a new voice starts a new line. Runs on the speech thread (a few milliseconds per part).
+     */
+    private void splitBySpeaker(OnlineEngine.Transcript t, float[] audio, java.util.List<String> texts, java.util.List<Integer> who) {
+        if (t.partTexts.isEmpty()) {
+            texts.add(t.text);
+            who.add(speakers.assign(audio));
+            return;
+        }
+        int prev = -1;
+        for (int i = 0; i < t.partTexts.size(); i++) {
+            float[] time = t.partTimes.get(i);
+            int s = speakers.assign(audio, Math.round(time[0] * 16000), Math.round(time[1] * 16000));
+            if (s == 0) s = prev > 0 ? prev : 0;   // too short to tell: same as before
+            if (s == prev && !texts.isEmpty()) {
+                texts.set(texts.size() - 1, texts.get(texts.size() - 1) + " " + t.partTexts.get(i));
+            } else {
+                texts.add(t.partTexts.get(i));
+                who.add(s);
+            }
+            prev = s;
+        }
+    }
+
+    /** The language being heard right now, under the Input/Output button: "Hearing: Malay". */
+    private void showHeardLanguage(CustomLocale language) {
+        String name = languageTag(language, false).replace("(", "").replace(")", "").trim();
+        if (name.equals(heardLanguage)) return;
+        heardLanguage = name;
+        refreshTopBar();
     }
 
     /** "(Malay) " or "(الملايو) " — the language name in the same script as the subtitle. */
@@ -1093,6 +1145,10 @@ public class LiveActivity extends AppCompatActivity {
     }
 
     private void accept(String text, CustomLocale language, long capturedAt, boolean unclear) {
+        accept(text, language, capturedAt, unclear, currentSpeaker);
+    }
+
+    private void accept(String text, CustomLocale language, long capturedAt, boolean unclear, int speaker) {
         if (!listening || text == null) return;
         text = text.trim();
         if (isJunk(text)) return;
@@ -1101,7 +1157,8 @@ public class LiveActivity extends AppCompatActivity {
 
         Line line = new Line(text, language, capturedAt);
         line.unclear = unclear;
-        line.speaker = preset == Preset.FRIENDS ? currentSpeaker : 0;
+        line.speaker = speakerLabelsOn() ? speaker : 0;
+        showHeardLanguage(language);
         addOriginal(line);
 
         boolean sameAsOutput = !preset.translate || (target != null && language.equalsLanguage(target));
@@ -1640,6 +1697,11 @@ public class LiveActivity extends AppCompatActivity {
                 new Ui.MenuItem(R.drawable.ic_lt_history, "History", "All saved sessions", 0, () -> startActivity(new Intent(this, HistoryActivity.class))),
                 new Ui.MenuItem(R.drawable.ic_lt_textsize, "Text size", null, 0, this::showTextSize),
                 new Ui.MenuItem(R.drawable.ic_lt_globe, "Languages", describeLanguages(), 0, this::showLanguageSheet),
+                new Ui.MenuItem(R.drawable.ic_lt_chat, "Speaker labels", speakerLabelsOn() ? "On · ● 1, ● 2 for each voice" : "Off", 0, () -> {
+                    boolean on = !speakerLabelsOn();
+                    prefs().edit().putBoolean(preset.name() + "_speakers", on).apply();
+                    Toast.makeText(this, on ? "Speaker labels on for " + preset.title : "Speaker labels off", Toast.LENGTH_SHORT).show();
+                }),
                 new Ui.MenuItem(R.drawable.ic_lt_layers, "Floating subtitles",
                         FloatingSubtitles.enabled(this) && FloatingSubtitles.allowed(this) ? "On · over other apps" : "Off", 0, this::toggleFloating),
                 new Ui.MenuItem(phoneSound ? R.drawable.ic_lt_phone : R.drawable.ic_lt_mic, "Listen from", phoneSound ? "Phone sound" : "Microphone", 0, () -> {
@@ -1787,6 +1849,12 @@ public class LiveActivity extends AppCompatActivity {
     private void refreshTopBar() {
         modeButton.setText(preset.title);
         languageButton.setText(describeLanguages());
+        // under the button, while listening: what it's hearing right now, e.g. "● Hearing Malay"
+        if (heardText != null) {
+            boolean show = listening && !heardLanguage.isEmpty();
+            heardText.setVisibility(show ? View.VISIBLE : View.GONE);
+            if (show) heardText.setText("●  Hearing " + heardLanguage);
+        }
         // a small phone mark on the language chip when listening to the phone's own sound
         android.graphics.drawable.Drawable mark = null;
         if (phoneSound) {
@@ -1914,7 +1982,7 @@ public class LiveActivity extends AppCompatActivity {
                 // after the line: a quiet note when the speech wasn't clear
                 boolean arabic = SessionStore.hasArabic(shown);
                 String tag = line.speaker > 0 ? "● " + line.speaker + "  " : "";
-                String lang = languageTag(line.language, arabic);
+                String lang = "";   // the spoken language shows at the top (under Input/Output), not on every line
                 String note = line.unclear ? (arabic ? "  · غير واضح" : "  · unclear") : "";
                 android.text.SpannableString sp = new android.text.SpannableString(tag + lang + shown + note);
                 if (!tag.isEmpty()) {

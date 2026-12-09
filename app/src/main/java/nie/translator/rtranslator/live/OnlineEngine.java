@@ -36,6 +36,9 @@ public class OnlineEngine {
         public final String text;
         public final String languageCode;   // e.g. "ms", "ar", "en"
         public final boolean unclear;        // Whisper wasn't sure (mumbled, far, noisy, heavy dialect)
+        // each kept sentence part with its time in the audio (seconds), for telling speakers apart
+        public final java.util.List<String> partTexts = new java.util.ArrayList<>();
+        public final java.util.List<float[]> partTimes = new java.util.ArrayList<>();
         Transcript(String text, String languageCode, boolean unclear) {
             this.text = text;
             this.languageCode = languageCode;
@@ -166,6 +169,8 @@ public class OnlineEngine {
 
         // keep only the parts Whisper is confident are real speech (drops "Terima kasih" in silence etc.)
         StringBuilder text = new StringBuilder();
+        java.util.ArrayList<String> partTexts = new java.util.ArrayList<>();
+        java.util.ArrayList<float[]> partTimes = new java.util.ArrayList<>();
         double logprobSum = 0;
         int logprobCount = 0;
         JSONArray segments = json.optJSONArray("segments");
@@ -183,13 +188,18 @@ public class OnlineEngine {
                 text.append(t);
                 logprobSum += s.optDouble("avg_logprob", 0);
                 logprobCount++;
+                partTexts.add(t);
+                partTimes.add(new float[]{(float) s.optDouble("start", 0), (float) s.optDouble("end", 0)});
             }
         } else {
             text.append(json.optString("text", "").trim());
         }
         // average confidence below about 47% per word: mark the line so the reader doesn't trust it blindly
         boolean unclear = logprobCount > 0 && logprobSum / logprobCount < -0.75;
-        return new Transcript(text.toString().trim(), languageCode(json.optString("language", "")), unclear);
+        Transcript result = new Transcript(text.toString().trim(), languageCode(json.optString("language", "")), unclear);
+        result.partTexts.addAll(partTexts);
+        result.partTimes.addAll(partTimes);
+        return result;
     }
 
     // Lines Whisper is known to invent from silence or music (learned from its YouTube training data)

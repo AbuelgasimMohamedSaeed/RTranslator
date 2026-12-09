@@ -54,6 +54,18 @@
                 android:text="Any language  →  Arabic"
                 android:textColor="#C9CEDB"
                 android:textSize="13sp" />
+
+            <!-- while listening: the language being heard right now -->
+            <TextView
+                android:id="@+id/live_heard_language"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:layout_marginTop="5dp"
+                android:fontFamily="@font/nunito"
+                android:textColor="#D4AF5F"
+                android:textSize="12sp"
+                android:visibility="gone" />
         </LinearLayout>
 
         <LinearLayout
