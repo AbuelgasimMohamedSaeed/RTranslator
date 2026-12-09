@@ -991,6 +991,17 @@ public class LiveActivity extends AppCompatActivity {
         return sb.toString().trim();
     }
 
+    /** "(Malay) " or "(الملايو) " — the language name in the same script as the subtitle. */
+    private static String languageTag(CustomLocale language, boolean arabic) {
+        if (language == null) return "";
+        String code = shortCode(language.getCode());
+        if (code.isEmpty()) return "";
+        java.util.Locale l = java.util.Locale.forLanguageTag(code);
+        String name = arabic ? l.getDisplayLanguage(new java.util.Locale("ar")) : l.getDisplayLanguage(java.util.Locale.ENGLISH);
+        if (name == null || name.isEmpty() || name.equalsIgnoreCase(code)) return "";
+        return "(" + name + ")  ";
+    }
+
     private static String shortCode(String code) {
         if (code == null) return "";
         int dash = code.indexOf('-');
@@ -1898,25 +1909,28 @@ public class LiveActivity extends AppCompatActivity {
             Line line = lines.get(position);
             boolean latest = position == lines.size() - 1;
             String shown = line.translation != null ? line.translation : "…";
-            if (line.speaker > 0 && line.translation != null && !line.isMarker) {
-                // a coloured dot and number before the line: who said it (best guess from the voice)
-                String tag = "● " + line.speaker + "   ";
-                String note = line.unclear ? (SessionStore.hasArabic(shown) ? "  · غير واضح" : "  · unclear") : "";
-                android.text.SpannableString sp = new android.text.SpannableString(tag + shown + note);
-                int color = SPEAKER_COLORS[(line.speaker - 1) % SPEAKER_COLORS.length];
-                sp.setSpan(new android.text.style.ForegroundColorSpan(color), 0, tag.length(), 0);
-                sp.setSpan(new android.text.style.RelativeSizeSpan(0.6f), 0, tag.length(), 0);
+            if (line.translation != null && !line.isMarker) {
+                // before the line: who said it (Friends mode) and the language it was spoken in, e.g. (Malay)
+                // after the line: a quiet note when the speech wasn't clear
+                boolean arabic = SessionStore.hasArabic(shown);
+                String tag = line.speaker > 0 ? "● " + line.speaker + "  " : "";
+                String lang = languageTag(line.language, arabic);
+                String note = line.unclear ? (arabic ? "  · غير واضح" : "  · unclear") : "";
+                android.text.SpannableString sp = new android.text.SpannableString(tag + lang + shown + note);
+                if (!tag.isEmpty()) {
+                    int color = SPEAKER_COLORS[(line.speaker - 1) % SPEAKER_COLORS.length];
+                    sp.setSpan(new android.text.style.ForegroundColorSpan(color), 0, tag.length(), 0);
+                    sp.setSpan(new android.text.style.RelativeSizeSpan(0.6f), 0, tag.length(), 0);
+                }
+                if (!lang.isEmpty()) {
+                    int from = tag.length(), to = from + lang.length();
+                    sp.setSpan(new android.text.style.ForegroundColorSpan(Ui.MUTED), from, to, 0);
+                    sp.setSpan(new android.text.style.RelativeSizeSpan(0.55f), from, to, 0);
+                }
                 if (!note.isEmpty()) {
                     sp.setSpan(new android.text.style.RelativeSizeSpan(0.55f), sp.length() - note.length(), sp.length(), 0);
                     sp.setSpan(new android.text.style.ForegroundColorSpan(Ui.GOLD_DARK), sp.length() - note.length(), sp.length(), 0);
                 }
-                holder.text.setText(sp);
-            } else if (line.unclear && line.translation != null && !line.isMarker) {
-                // a quiet gold note after the line: the speech wasn't clear, so read it with care
-                String note = SessionStore.hasArabic(shown) ? "  · غير واضح" : "  · unclear";
-                android.text.SpannableString sp = new android.text.SpannableString(shown + note);
-                sp.setSpan(new android.text.style.RelativeSizeSpan(0.55f), shown.length(), sp.length(), 0);
-                sp.setSpan(new android.text.style.ForegroundColorSpan(Ui.GOLD_DARK), shown.length(), sp.length(), 0);
                 holder.text.setText(sp);
             } else {
                 holder.text.setText(shown);
