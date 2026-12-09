@@ -126,6 +126,7 @@ public class LiveActivity extends AppCompatActivity {
     private boolean phoneSound = false;
     private boolean waitingForPhoneSound = false;
     private String lastShownLine = "";
+    private SoundBars soundBars;   // moves with the sound being heard
     private final SpeakerGuess speakers = new SpeakerGuess();
     private int currentSpeaker = 0;
     private static final int[] SPEAKER_COLORS = {0xFFD4AF5F, 0xFF5BC0BE, 0xFFE08FA8, 0xFF9C8CF0};
@@ -235,6 +236,7 @@ public class LiveActivity extends AppCompatActivity {
         languageButton = findViewById(R.id.live_language_button);
         menuButton = findViewById(R.id.live_menu_button);
         statusText = findViewById(R.id.live_status_text);
+        soundBars = findViewById(R.id.live_sound_bars);
         lagText = findViewById(R.id.live_lag_text);
         statusDot = findViewById(R.id.live_status_dot);
         connBox = findViewById(R.id.live_conn);
@@ -342,6 +344,7 @@ public class LiveActivity extends AppCompatActivity {
             togglePause();
             setStatus("Paused — the app was closed. Tap ▶ to continue", 0xFFE0A100);
         }
+        if (soundBars != null) soundBars.stop();   // nothing to draw while hidden
         // outside the app while listening: the latest line floats over other apps (if turned on)
         if (listening && !isChangingConfigurations()) FloatingSubtitles.show(this, lastShownLine);
     }
@@ -378,6 +381,7 @@ public class LiveActivity extends AppCompatActivity {
     protected void onStart() {
         super.onStart();
         FloatingSubtitles.hide(this);   // the app itself shows the subtitles
+        if (listening && !paused && soundBars != null) soundBars.start();
     }
 
     @Override
@@ -482,6 +486,8 @@ public class LiveActivity extends AppCompatActivity {
                 ? "Listening to the phone's sound…\nPlay the video or live stream. You can switch to it: the subtitles keep going."
                 : "Listening…\nThe first line appears a few seconds after the speaker starts.");
         emptyHint.setVisibility(View.VISIBLE);
+        soundBars.setVisibility(View.VISIBLE);
+        soundBars.start();
         if (wantPhone && !phoneSoundWorks) {
             setStatus("Phone sound didn't start — listening with the microphone", 0xFFE0A100);
         } else {
@@ -569,6 +575,11 @@ public class LiveActivity extends AppCompatActivity {
 
     private void stopListening() {
         main.removeCallbacks(silenceCheck);
+        if (soundBars != null) {
+            soundBars.stop();
+            soundBars.setVisibility(View.GONE);
+        }
+        Recorder.clearSoundLevel();
         FloatingSubtitles.hide(this);
         listening = false;
         paused = false;
@@ -612,6 +623,8 @@ public class LiveActivity extends AppCompatActivity {
         paused = !paused;
         if (paused) {
             recorder.stop();
+            soundBars.stop();
+            Recorder.clearSoundLevel();
             pauseButton.setImageResource(R.drawable.ic_lt_play);
             startPulse(false);
             undim();
@@ -621,6 +634,7 @@ public class LiveActivity extends AppCompatActivity {
         } else {
             lastHeardAt = System.currentTimeMillis();
             recorder.start();
+            soundBars.start();
             pauseButton.setImageResource(R.drawable.ic_lt_pause);
             startPulse(true);
             scheduleDim();

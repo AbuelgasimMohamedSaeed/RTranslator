@@ -133,6 +133,18 @@ public class Recorder {
     private static volatile android.media.projection.MediaProjection playbackCapture;
     private boolean capturingPlayback = false;
 
+    private static volatile float soundLevel = 0;
+
+    /** Loudness of the latest sound heard (0 = silence, 1 = loudest). Read by the sound bars. */
+    public static float soundLevel() {
+        return soundLevel;
+    }
+
+    /** Called when listening stops, so the bars go flat. */
+    public static void clearSoundLevel() {
+        soundLevel = 0;
+    }
+
     public static void setPlaybackCapture(@Nullable android.media.projection.MediaProjection projection) {
         playbackCapture = projection;
     }
@@ -720,6 +732,16 @@ public class Recorder {
                 //The range with ENCODING_PCM_16BIT is [-32768, 32767], while with ENCODING_PCM_FLOAT it is [-1, 1], so we convert accordingly
                 mBuffer[i] = (float) mBufferShort[i] / 32768;
             }
+        }
+
+        // Live Translator: loudness of what was just heard (0..1), for the moving sound bars on screen
+        if (outputSize > 0) {
+            float peak = 0;
+            for (int i = offset; i < offset + outputSize; i++) {
+                float a = Math.abs(mBuffer[i]);
+                if (a > peak) peak = a;
+            }
+            soundLevel = peak;
         }
 
         // SOFTWARE MUTE: If TalkBack or TTS is speaking and the mic is not connected to BLE headset, zero out the buffers

@@ -105,6 +105,13 @@
         android:paddingEnd="20dp"
         android:paddingBottom="6dp">
 
+        <nie.translator.rtranslator.live.SoundBars
+            android:id="@+id/live_sound_bars"
+            android:layout_width="22dp"
+            android:layout_height="14dp"
+            android:layout_marginEnd="9dp"
+            android:visibility="gone" />
+
         <TextView
             android:id="@+id/live_status_text"
             android:layout_width="0dp"
