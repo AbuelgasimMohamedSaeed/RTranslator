@@ -41,7 +41,7 @@ public class LiveService extends Service {
     private static final String EXTRA_RESULT_CODE = "result_code";
     private static final String EXTRA_RESULT_DATA = "result_data";
     private static final String EXTRA_TITLE = "title";
-    private static final long MAX_WAKE_MILLIS = 4 * 60 * 60 * 1000L;   // safety limit: 4 hours
+    private static final long MAX_WAKE_MILLIS = 10 * 60 * 60 * 1000L;   // safety limit: 10 hours (covers the longest listening time)
 
     /** Talks back to the screen (always called on the main thread). */
     public interface Listener {

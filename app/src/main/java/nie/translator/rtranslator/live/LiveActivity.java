@@ -135,15 +135,27 @@ public class LiveActivity extends AppCompatActivity {
     // Auto-stop: after this long with no speech heard, the session stops and is saved (all types)
     private static final long SILENCE_STOP_MILLIS = 15 * 60 * 1000L;
     private volatile long lastHeardAt = 0;
+    // Listening time: 0 = auto (stops after 15 min of silence), -1 = until I stop, >0 = this many minutes
+    private static final int LIMIT_AUTO = 0, LIMIT_UNTIL_STOP = -1;
+    private long sessionEndsAt = 0;   // fixed time: when it stops by itself (0 = no fixed end)
     private final Runnable silenceCheck = new Runnable() {
         @Override
         public void run() {
             if (!listening || destroyed) return;
-            if (System.currentTimeMillis() - lastHeardAt >= SILENCE_STOP_MILLIS) {
-                autoStopForSilence();
-            } else {
-                main.postDelayed(this, 60 * 1000L);   // one cheap check a minute
+            long now = System.currentTimeMillis();
+            int limit = listenLimit();
+            if (limit > 0 && sessionEndsAt > 0 && now >= sessionEndsAt) {
+                autoStopForTime(limit);   // the time you set is up (silence doesn't matter)
+                return;
             }
+            if (limit == LIMIT_AUTO && now - lastHeardAt >= SILENCE_STOP_MILLIS) {
+                autoStopForSilence();
+                return;
+            }
+            // check again in a minute, or right at the end time if that's sooner
+            long next = 60 * 1000L;
+            if (limit > 0 && sessionEndsAt > 0) next = Math.max(1000L, Math.min(next, sessionEndsAt - now));
+            main.postDelayed(this, next);
         }
     };
     // Pieces of speech waiting for Whisper. We send them one at a time so they always come back in order.
@@ -474,8 +486,10 @@ public class LiveActivity extends AppCompatActivity {
         FloatingSubtitles.newSession();
         if (lines.isEmpty()) speakers.reset();
         lastHeardAt = System.currentTimeMillis();
+        int limit = listenLimit();
+        sessionEndsAt = limit > 0 ? System.currentTimeMillis() + limit * 60_000L : 0;
         main.removeCallbacks(silenceCheck);
-        main.postDelayed(silenceCheck, 60 * 1000L);
+        main.postDelayed(silenceCheck, limit > 0 ? Math.min(60_000L, limit * 60_000L) : 60_000L);
         recorder.start();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);   // phone won't lock mid-lecture
         startButton.setText("Stop");
@@ -496,6 +510,117 @@ public class LiveActivity extends AppCompatActivity {
         } else {
             setStatus(listeningLabel(), 0xFF2ECC71);
         }
+    }
+
+    /** The listening time you set is over: stop, save, tell quietly. */
+    private void autoStopForTime(int minutes) {
+        boolean hadLines = !lines.isEmpty();
+        stopListening();
+        String msg = "Stopped after the " + durationLabel(minutes) + " you set. "
+                + (hadLines ? "The session is saved." : "Nothing was heard, so nothing was saved.");
+        setStatus(msg, 0xFFE0A100);
+        LiveService.notifyEnded(this, msg);
+    }
+
+    private int listenLimit() {
+        return prefs().getInt("listenLimit", LIMIT_AUTO);
+    }
+
+    private static String durationLabel(int minutes) {
+        if (minutes < 60) return minutes + " min";
+        int h = minutes / 60, m = minutes % 60;
+        return h + (h == 1 ? " hour" : " hours") + (m > 0 ? " " + m + " min" : "");
+    }
+
+    /** Short text for the menu and status: "Auto", "1 hour", "Until I stop". */
+    private String limitLabel() {
+        int limit = listenLimit();
+        if (limit == LIMIT_UNTIL_STOP) return "Until I stop";
+        if (limit > 0) return durationLabel(limit);
+        return "Auto";
+    }
+
+    /**
+     * Listening time. Auto: stops after 15 minutes of silence. A set time: keeps listening through
+     * any silence and stops when the time is up (or when you press Stop). Until I stop: never stops by itself.
+     */
+    private void showListenTimeSheet() {
+        LinearLayout[] box = new LinearLayout[1];
+        final android.app.Dialog sheet = Ui.sheet(this, "Listening time", box);
+        int current = listenLimit();
+        box[0].addView(Ui.pressCard(this, R.drawable.ic_lt_mic, "Auto", "Stops by itself after 15 minutes of silence", current == LIMIT_AUTO, () -> {
+            setListenLimit(LIMIT_AUTO);
+            sheet.dismiss();
+        }));
+        int[] quick = {30, 60, 90, 120};
+        for (int q : quick) {
+            box[0].addView(gapView(8));
+            box[0].addView(Ui.pressCard(this, R.drawable.ic_lt_history, durationLabel(q), "Keeps listening through silence, then stops and saves", current == q, () -> {
+                setListenLimit(q);
+                sheet.dismiss();
+            }));
+        }
+        box[0].addView(gapView(8));
+        boolean custom = current > 0 && current != 30 && current != 60 && current != 90 && current != 120;
+        box[0].addView(Ui.pressCard(this, R.drawable.ic_lt_sliders, custom ? "Custom · " + durationLabel(current) : "Custom time",
+                "Type the minutes yourself", custom, () -> {
+                    sheet.dismiss();
+                    askCustomMinutes();
+                }));
+        box[0].addView(gapView(8));
+        box[0].addView(Ui.pressCard(this, R.drawable.ic_lt_pause, "Until I stop", "Never stops by itself. Remember to press Stop", current == LIMIT_UNTIL_STOP, () -> {
+            setListenLimit(LIMIT_UNTIL_STOP);
+            sheet.dismiss();
+        }));
+        sheet.show();
+    }
+
+    private void askCustomMinutes() {
+        final EditText input = new EditText(this);
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        input.setHint("Minutes, e.g. 45");
+        int current = listenLimit();
+        if (current > 0) input.setText(String.valueOf(current));
+        LinearLayout holder = new LinearLayout(this);
+        holder.setPadding(dp(22), dp(8), dp(22), 0);
+        holder.addView(input, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("Listening time")
+                .setMessage("How many minutes? (1 to 600)")
+                .setView(holder)
+                .setPositiveButton("Save", (d, w) -> {
+                    int m;
+                    try {
+                        m = Integer.parseInt(input.getText().toString().trim());
+                    } catch (Exception e) {
+                        return;
+                    }
+                    setListenLimit(Math.max(1, Math.min(600, m)));
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void setListenLimit(int limit) {
+        prefs().edit().putInt("listenLimit", limit).apply();
+        // already listening: the new time counts from now
+        sessionEndsAt = limit > 0 && listening ? System.currentTimeMillis() + limit * 60_000L : 0;
+        if (listening) {
+            lastHeardAt = System.currentTimeMillis();
+            main.removeCallbacks(silenceCheck);
+            main.postDelayed(silenceCheck, limit > 0 ? Math.min(60_000L, limit * 60_000L) : 60_000L);
+            if (!paused) setStatus(listeningLabel(), 0xFF2ECC71);
+        }
+        String msg = limit == LIMIT_AUTO ? "Auto: stops after 15 minutes of silence"
+                : limit == LIMIT_UNTIL_STOP ? "Listens until you press Stop"
+                : "Listens for " + durationLabel(limit) + (listening ? " from now" : "") + ", even through silence";
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+    }
+
+    private View gapView(int h) {
+        View v = new View(this);
+        v.setLayoutParams(new LinearLayout.LayoutParams(1, dp(h)));
+        return v;
     }
 
     /** 15 minutes with nothing heard: the talk is over (or Start was left on). Stop, save, tell quietly. */
@@ -1697,6 +1822,8 @@ public class LiveActivity extends AppCompatActivity {
                 new Ui.MenuItem(R.drawable.ic_lt_history, "History", "All saved sessions", 0, () -> startActivity(new Intent(this, HistoryActivity.class))),
                 new Ui.MenuItem(R.drawable.ic_lt_textsize, "Text size", null, 0, this::showTextSize),
                 new Ui.MenuItem(R.drawable.ic_lt_globe, "Languages", describeLanguages(), 0, this::showLanguageSheet),
+                new Ui.MenuItem(R.drawable.ic_lt_history, "Listening time", limitLabel()
+                        + (listenLimit() == LIMIT_AUTO ? " · stops after 15 min of silence" : ""), 0, this::showListenTimeSheet),
                 new Ui.MenuItem(R.drawable.ic_lt_chat, "Speaker labels", speakerLabelsOn() ? "On · ● 1, ● 2 for each voice" : "Off", 0, () -> {
                     boolean on = !speakerLabelsOn();
                     prefs().edit().putBoolean(preset.name() + "_speakers", on).apply();
@@ -1882,7 +2009,14 @@ public class LiveActivity extends AppCompatActivity {
 
     private String listeningLabel() {
         String where = phoneSound && recorder != null && recorder.isCapturingPlayback() ? " · Phone sound" : "";
-        return (OnlineEngine.usable(this) ? "Listening · Online" : "Listening · Offline") + where;
+        String until = "";
+        int limit = listenLimit();
+        if (limit > 0 && sessionEndsAt > 0) {
+            until = " · until " + new java.text.SimpleDateFormat("h:mm a", Locale.US).format(new Date(sessionEndsAt));
+        } else if (limit == LIMIT_UNTIL_STOP) {
+            until = " · until you stop";
+        }
+        return (OnlineEngine.usable(this) ? "Listening · Online" : "Listening · Offline") + where + until;
     }
 
     private void setStatus(String text, int color) {
