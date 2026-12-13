@@ -177,6 +177,9 @@ public class LiveActivity extends AppCompatActivity {
     private final StringBuilder originalText = new StringBuilder();
     private String lastOriginal = "";
     private File sessionFile;
+    private String sessionHeader;   // written with the first line, so a session where nothing was said leaves no file
+    private String stopNote = "";   // what happened to the session at the last stop (saved, too short, temporary)
+    private static final int MIN_WORDS_TO_SAVE = 5;   // fewer words than this = a test or a stray noise, not worth a History card
     private boolean warnedMissingPack = false;
     private int sessionNumber = 0;
     private File pendingExport;   // session waiting for its last translations before the .txt is exported
@@ -515,10 +518,8 @@ public class LiveActivity extends AppCompatActivity {
 
     /** The listening time you set is over: stop, save, tell quietly. */
     private void autoStopForTime(int minutes) {
-        boolean hadLines = !lines.isEmpty();
         stopListening();
-        String msg = "Stopped after the " + durationLabel(minutes) + " you set. "
-                + (hadLines ? "The session is saved." : "Nothing was heard, so nothing was saved.");
+        String msg = "Stopped after the " + durationLabel(minutes) + " you set. " + stopNote;
         setStatus(msg, 0xFFE0A100);
         LiveService.notifyEnded(this, msg);
     }
@@ -626,10 +627,8 @@ public class LiveActivity extends AppCompatActivity {
 
     /** 15 minutes with nothing heard: the talk is over (or Start was left on). Stop, save, tell quietly. */
     private void autoStopForSilence() {
-        boolean hadLines = !lines.isEmpty();
         stopListening();
-        String msg = hadLines ? "Stopped after 15 minutes of silence. The session is saved."
-                : "Stopped after 15 minutes of silence. Nothing was heard, so nothing was saved.";
+        String msg = "Stopped after 15 minutes of silence. " + stopNote;
         setStatus(msg, 0xFFE0A100);
         LiveService.notifyEnded(this, msg);
     }
@@ -738,15 +737,49 @@ public class LiveActivity extends AppCompatActivity {
         if (lines.isEmpty()) {
             emptyHint.setText("Nothing was heard. Move the phone closer to the speaker and try again.");
             emptyHint.setVisibility(View.VISIBLE);
-            if (sessionFile != null && sessionFile.exists()) sessionFile.delete();   // don't keep empty sessions
+            discardSessionFile();
+            stopNote = "Nothing was heard, so nothing was saved.";
             setStatus("Stopped", 0xFF5C6678);
+        } else if (temporary()) {
+            discardSessionFile();
+            stopNote = "Temporary mode: nothing was saved.";
+            setStatus("Temporary — not saved", 0xFF5C6678);
+        } else if (spokenWords() < MIN_WORDS_TO_SAVE) {
+            discardSessionFile();
+            stopNote = "It was too short, so it wasn't saved.";
+            setStatus("Too short to save — not added to History", 0xFF5C6678);
         } else if (translating || !translationQueue.isEmpty()) {
+            stopNote = "The session is saved.";
             pendingExport = sessionFile;
             setStatus("Finishing the last lines…", 0xFFE0A100);
         } else {
+            stopNote = "The session is saved.";
             exportFinished(sessionFile);
         }
-        sessionFile = lines.isEmpty() ? null : sessionFile;
+    }
+
+    /** Removes this session's file (if one was started) and stops late translations from writing a new one. */
+    private void discardSessionFile() {
+        if (sessionFile != null && sessionFile.exists()) sessionFile.delete();
+        sessionFile = null;
+        sessionHeader = null;
+        pendingExport = null;
+    }
+
+    /** Words actually spoken in this session (stray noise often comes back as one word, like "Okay"). */
+    private int spokenWords() {
+        int n = 0;
+        for (Line l : lines) {
+            if (l.isMarker || l.original == null) continue;
+            String t = l.original.trim();
+            if (!t.isEmpty()) n += t.split("\\s+").length;
+        }
+        return n;
+    }
+
+    /** Temporary mode: subtitles show live, but nothing goes to History or Downloads. */
+    private boolean temporary() {
+        return prefs().getBoolean("temporary", false);
     }
 
     private void togglePause() {
@@ -1830,6 +1863,13 @@ public class LiveActivity extends AppCompatActivity {
                     prefs().edit().putBoolean(preset.name() + "_speakers", on).apply();
                     Toast.makeText(this, on ? "Speaker labels on for " + preset.title : "Speaker labels off", Toast.LENGTH_SHORT).show();
                 }),
+                new Ui.MenuItem(R.drawable.ic_lt_hourglass, "Temporary mode", temporary() ? "On · shows live, nothing is saved" : "Off · sessions are saved to History", 0, () -> {
+                    if (listening) { Toast.makeText(this, "Stop first to change this", Toast.LENGTH_SHORT).show(); return; }
+                    boolean on = !temporary();
+                    prefs().edit().putBoolean("temporary", on).apply();
+                    Toast.makeText(this, on ? "Temporary mode on — nothing will be saved" : "Temporary mode off — sessions are saved again", Toast.LENGTH_SHORT).show();
+                    setStatus("Ready", 0xFF5C6678);
+                }),
                 new Ui.MenuItem(R.drawable.ic_lt_layers, "Floating subtitles",
                         FloatingSubtitles.enabled(this) && FloatingSubtitles.allowed(this) ? "On · over other apps" : "Off", 0, this::toggleFloating),
                 new Ui.MenuItem(phoneSound ? R.drawable.ic_lt_phone : R.drawable.ic_lt_mic, "Listen from", phoneSound ? "Phone sound" : "Microphone", 0, () -> {
@@ -1894,11 +1934,15 @@ public class LiveActivity extends AppCompatActivity {
     }
 
     private void createSessionFile() {
+        if (temporary()) {   // nothing is written at all
+            sessionFile = null;
+            sessionHeader = null;
+            return;
+        }
         String stamp = new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(new Date());
         sessionFile = new File(sessionsDir(), stamp + "_" + preset.name().toLowerCase(Locale.US) + ".txt");
-        String header = "Live Translator — " + new SimpleDateFormat("EEE d MMM yyyy, h:mm a", Locale.US).format(new Date()) + "\n"
+        sessionHeader = "Live Translator — " + new SimpleDateFormat("EEE d MMM yyyy, h:mm a", Locale.US).format(new Date()) + "\n"
                 + preset.title + ": " + describeLanguages() + "\n\n";
-        writeToSession(header);
     }
 
     private void appendToSession(Line line) {
@@ -1917,6 +1961,7 @@ public class LiveActivity extends AppCompatActivity {
 
     private void writeToSession(String text) {
         if (sessionFile == null) return;
+        if (!sessionFile.exists() && sessionHeader != null) text = sessionHeader + text;   // first line: the file starts now
         try (FileOutputStream out = new FileOutputStream(sessionFile, true)) {   // append: nothing lost if the app crashes
             out.write(text.getBytes(StandardCharsets.UTF_8));
         } catch (IOException e) {
@@ -2023,9 +2068,15 @@ public class LiveActivity extends AppCompatActivity {
     private void setStatus(String text, int color) {
         // routine states live in the light at the top; this line only shows when something needs attention
         boolean routine = text == null || text.isEmpty() || text.equals("Ready") || text.startsWith("Listening");
-        statusText.setText(routine ? "" : text);
-        statusText.setTextColor(color == 0xFF2ECC71 ? Ui.GOOD : color);
-        statusRow.setVisibility(routine && lagText.getText().length() == 0 ? View.GONE : View.VISIBLE);
+        if (routine && temporary()) {   // a quiet reminder, so a khutbah is never lost by surprise
+            statusText.setText("⌛ Temporary mode · nothing is saved");
+            statusText.setTextColor(Ui.MUTED);
+            statusRow.setVisibility(View.VISIBLE);
+        } else {
+            statusText.setText(routine ? "" : text);
+            statusText.setTextColor(color == 0xFF2ECC71 ? Ui.GOOD : color);
+            statusRow.setVisibility(routine && lagText.getText().length() == 0 ? View.GONE : View.VISIBLE);
+        }
         if (text != null && text.startsWith("Listening")) {
             boolean online = OnlineEngine.usable(this);
             setConn(online ? CONN_ON : CONN_OFF, online ? "Online" : "Offline");

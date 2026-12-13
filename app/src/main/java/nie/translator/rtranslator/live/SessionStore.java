@@ -60,7 +60,7 @@ public class SessionStore {
         Session(File file) { this.file = file; }
 
         public String preview() {
-            for (Line l : lines) if (!l.translation.startsWith("⋯")) return l.translation;
+            for (Line l : lines) if (!l.translation.startsWith("⋯")) return withoutSpeaker(l.translation);
             return "(empty)";
         }
 
@@ -82,8 +82,17 @@ public class SessionStore {
         File[] files = dir(c).listFiles();
         if (files == null) return list;
         Arrays.sort(files, (a, b) -> b.getName().compareTo(a.getName()));
-        for (File f : files) if (f.getName().endsWith(".txt")) list.add(read(f));
+        for (File f : files) {
+            if (!f.getName().endsWith(".txt")) continue;
+            Session s = read(f);
+            if (!s.lines.isEmpty()) list.add(s);   // a session with nothing in it isn't shown
+        }
         return list;
+    }
+
+    /** "● 2  Hello" → "Hello" (for the one-line preview on a History card). */
+    static String withoutSpeaker(String t) {
+        return t.replaceFirst("^● \\d+\\s+", "");
     }
 
     public static Session read(File f) {
@@ -123,6 +132,7 @@ public class SessionStore {
                 }
             }
             if (first.startsWith("⋯")) first = "⋯ skipped some speech to keep up";
+            first = first.replaceFirst("^Speaker (\\d+): ", "● $1  ");   // same label as on the live screen
             s.lines.add(new Line(time, first, original, lang));
         }
         // length = first to last timestamp
