@@ -52,8 +52,7 @@ public class HistoryActivity extends AppCompatActivity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Ui.BG);
-        root.setFitsSystemWindows(true);
-        root.setPadding(dp(20), dp(12), dp(20), 0);
+        root.setPadding(dp(16), dp(8), dp(16), 0);   // side margins (kept: the frame below takes the system-bar insets)
 
         // header: back · title
         LinearLayout header = new LinearLayout(this);
@@ -73,10 +72,11 @@ public class HistoryActivity extends AppCompatActivity {
         search.setTextColor(Ui.TEXT);
         search.setTypeface(Ui.ui(this, false));
         search.setSingleLine(true);
-        search.setBackground(Ui.rounded(this, Ui.CARD, Ui.STROKE, 16));
-        search.setPadding(dp(16), dp(12), dp(16), dp(12));
+        search.setBackground(Ui.rounded(this, Ui.CARD, Ui.STROKE, 14));
+        search.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15);
+        search.setPadding(dp(14), dp(9), dp(14), dp(9));
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = dp(14);
+        slp.topMargin = dp(10);
         search.setLayoutParams(slp);
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
@@ -111,7 +111,7 @@ public class HistoryActivity extends AppCompatActivity {
         RecyclerView list = new RecyclerView(this);
         list.setLayoutManager(new LinearLayoutManager(this));
         list.setClipToPadding(false);
-        list.setPadding(0, dp(4), 0, dp(32));
+        list.setPadding(0, dp(2), 0, dp(24));
         adapter = new Adapter();
         list.setAdapter(adapter);
         listBox.addView(list);
@@ -121,7 +121,11 @@ public class HistoryActivity extends AppCompatActivity {
         listBox.addView(emptyView);
         root.addView(listBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
-        setContentView(root);
+        FrameLayout frame = new FrameLayout(this);   // takes the status/nav bar space, so root keeps its own margins
+        frame.setBackgroundColor(Ui.BG);
+        frame.setFitsSystemWindows(true);
+        frame.addView(root);
+        setContentView(frame);
         getWindow().setBackgroundDrawable(null);   // the screen paints its own background
     }
 
@@ -241,24 +245,31 @@ public class HistoryActivity extends AppCompatActivity {
         @Override
         public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
             LinearLayout card = Ui.card(HistoryActivity.this);
+            card.setPadding(dp(14), dp(10), dp(14), dp(11));
             RecyclerView.LayoutParams lp = new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = dp(12);
+            lp.topMargin = dp(8);
             card.setLayoutParams(lp);
+            // one line: LECTURE  ·  Thu 10 Dec · 6:19 PM · 1 min   ✓
             LinearLayout top = new LinearLayout(HistoryActivity.this);
             top.setGravity(Gravity.CENTER_VERTICAL);
-            TextView type = Ui.text(HistoryActivity.this, "", 12, Ui.GOLD, true);
+            top.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+            TextView type = Ui.text(HistoryActivity.this, "", 11, Ui.GOLD, true);
             type.setLetterSpacing(0.08f);
-            top.addView(type, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            TextView check = Ui.text(HistoryActivity.this, "", 16, Ui.GOLD, true);
+            type.setSingleLine(true);
+            top.addView(type);
+            TextView subtitle = Ui.text(HistoryActivity.this, "", 12, Ui.MUTED, false);
+            subtitle.setSingleLine(true);
+            subtitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            subtitle.setPadding(dp(8), 0, 0, 0);
+            top.addView(subtitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            TextView check = Ui.text(HistoryActivity.this, "", 15, Ui.GOLD, true);
             top.addView(check);
             card.addView(top);
-            TextView subtitle = Ui.text(HistoryActivity.this, "", 13, Ui.MUTED, false);
-            subtitle.setPadding(0, dp(2), 0, dp(8));
-            card.addView(subtitle);
-            TextView preview = Ui.text(HistoryActivity.this, "", 17, Ui.TEXT, false);
+            TextView preview = Ui.text(HistoryActivity.this, "", 16, Ui.TEXT, false);
             preview.setMaxLines(2);
             preview.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            preview.setLineSpacing(0, 1.15f);
+            preview.setLineSpacing(0, 1.1f);
+            preview.setPadding(0, dp(4), 0, 0);
             card.addView(preview);
             return new Holder(card, type, subtitle, preview, check);
         }
@@ -268,12 +279,12 @@ public class HistoryActivity extends AppCompatActivity {
             final SessionStore.Session s = shown.get(position);
             boolean isSelected = selected.contains(s);
             h.type.setText(s.type.toUpperCase(Locale.ROOT));
-            h.subtitle.setText(s.subtitle());
+            h.subtitle.setText("·  " + s.subtitle().replace("  ·  ", " · "));
             String p = s.preview();
             h.preview.setText(p);
             Ui.fontFor(h.preview, p, false);
             h.check.setText(isSelected ? "✓" : "");
-            h.card.setBackground(Ui.rounded(HistoryActivity.this, isSelected ? Ui.CARD_SELECTED : Ui.CARD, isSelected ? Ui.GOLD : Ui.STROKE, 20));
+            h.card.setBackground(Ui.rounded(HistoryActivity.this, isSelected ? Ui.CARD_SELECTED : Ui.CARD, isSelected ? Ui.GOLD : Ui.STROKE, 16));
             h.card.setOnClickListener(v -> {
                 if (!selected.isEmpty()) toggle(s);
                 else {
