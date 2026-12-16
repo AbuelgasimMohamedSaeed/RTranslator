@@ -1117,10 +1117,10 @@ public class LiveActivity extends AppCompatActivity {
                         foreignHeard = heard;
                     }
                     if (!expectedCodes.contains(heard)) {
-                        if (expectedCodes.contains("ms") && (heard.equals("id") || heard.equals("jw") || heard.equals("su"))) {
+                        if (expectedCodes.contains("ms") && (heard.equals("id") || heard.equals("in") || heard.equals("jw") || heard.equals("su"))) {
                             // Indonesian/Javanese/Sundanese guess for Malay: same words, just relabel
                             first = new OnlineEngine.Transcript(first.text, "ms", first.unclear);
-                        } else if (foreignStreak >= 2 || OnlineEngine.speechRequestsLastMinute() >= 16) {
+                        } else if ((foreignStreak >= 2 && !heard.isEmpty()) || OnlineEngine.speechRequestsLastMinute() >= 16) {
                             // really that language (or too close to Groq's 20-a-minute limit to listen twice): keep what Whisper heard
                         } else {
                             String retry = first.text.matches("(?s).*[\\u0600-\\u06FF].*") && expectedCodes.contains("ar") ? "ar" : expectedCodes.get(0);
@@ -1335,7 +1335,7 @@ public class LiveActivity extends AppCompatActivity {
         addOriginal(line);
 
         boolean sameAsOutput = !preset.translate || (target != null && language.equalsLanguage(target));
-        if (sameAsOutput && OnlineEngine.usable(this) && !ReferenceIndex.match(text).isEmpty()) {
+        if (sameAsOutput && OnlineEngine.chatUsable(this) && !ReferenceIndex.match(text).isEmpty()) {
             line.spellCheck = true;   // Arabic recitation that strongly matches the Quran/hadith: fix spelling only
         }
         if (sameAsOutput && !line.spellCheck) {
@@ -1365,7 +1365,7 @@ public class LiveActivity extends AppCompatActivity {
         if (translating || translationQueue.isEmpty() || translator == null) return;
         final Line line = translationQueue.pollFirst();
         translating = true;
-        if (OnlineEngine.usable(this)) {
+        if (OnlineEngine.chatUsable(this)) {
             translateOnline(line);
             return;
         }
@@ -1413,7 +1413,7 @@ public class LiveActivity extends AppCompatActivity {
             } catch (final Exception e) {
                 main.post(() -> {
                     Log.e(TAG, "online translation failed: " + e.getMessage());
-                    OnlineEngine.backOff(e);
+                    OnlineEngine.backOffChat(e);   // speech stays online
                     setStatus("Online translation failed (" + e.getMessage() + ") — using offline", 0xFFE0A100);
                     translateOffline(line);   // translating stays true until the offline result arrives
                 });

@@ -113,6 +113,27 @@ public class OnlineEngine {
 
     /** Call when an online request failed. 429 (free limit) and 401 (bad key) wait longer. */
     public static void backOff(Exception e) {
+        offlineUntil = System.currentTimeMillis() + backOffMillis(e);
+    }
+
+    // Translation has its own limits on Groq (a different model), so its failures must not switch speech offline.
+    private static volatile long chatOfflineUntil = 0;
+
+    /** Call when an online translation failed. Only a key problem also stops online speech. */
+    public static void backOffChat(Exception e) {
+        long ms = backOffMillis(e);
+        chatOfflineUntil = System.currentTimeMillis() + ms;
+        if (e instanceof OnlineException && (((OnlineException) e).httpCode == 401 || ((OnlineException) e).httpCode == 403)) {
+            offlineUntil = chatOfflineUntil;
+        }
+    }
+
+    /** True when the next translation should go online. */
+    public static boolean chatUsable(Context c) {
+        return isEnabled(c) && System.currentTimeMillis() >= chatOfflineUntil && hasInternet(c);
+    }
+
+    private static long backOffMillis(Exception e) {
         long ms = 45_000;
         if (e instanceof OnlineException) {
             OnlineException oe = (OnlineException) e;
@@ -121,12 +142,13 @@ public class OnlineEngine {
             else if (code == 429) ms = Math.max(5_000, Math.min(60_000, oe.retryAfterMs > 0 ? oe.retryAfterMs : 20_000));   // only as long as Groq asks
             else if (code == 401 || code == 403) ms = 10 * 60_000;
         }
-        offlineUntil = System.currentTimeMillis() + ms;
+        return ms;
     }
 
     /** Tapping the status light tries online again right away. */
     public static void clearBackOff() {
         offlineUntil = 0;
+        chatOfflineUntil = 0;
     }
 
     /** True when the next piece should go online. */
