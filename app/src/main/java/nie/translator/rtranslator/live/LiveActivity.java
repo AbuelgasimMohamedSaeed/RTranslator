@@ -177,6 +177,10 @@ public class LiveActivity extends AppCompatActivity {
     private final StringBuilder originalText = new StringBuilder();
     private String lastOriginal = "";
     private File sessionFile;
+    // Whisper keeps hearing the same language you didn't choose (e.g. a video in another language): after 2 in a row,
+    // believe it instead of forcing your languages (forcing turned Swahili into fake English, and cost a 2nd request)
+    private volatile String foreignHeard = "";
+    private volatile int foreignStreak = 0;
     private String sessionHeader;   // written with the first line, so a session where nothing was said leaves no file
     private String stopNote = "";   // what happened to the session at the last stop (saved, too short, temporary)
     private static final int MIN_WORDS_TO_SAVE = 5;   // fewer words than this = a test or a stray noise, not worth a History card
@@ -481,6 +485,8 @@ public class LiveActivity extends AppCompatActivity {
         pieceInWhisper = null;
         translationQueue.clear();   // an old translation still running finishes on its own and is ignored
         sessionNumber++;
+        foreignHeard = "";
+        foreignStreak = 0;
         lagText.setText("");
         createSessionFile();
 
@@ -1104,10 +1110,18 @@ public class LiveActivity extends AppCompatActivity {
                 // Whisper guessed a language you didn't choose (common with dialects): correct it
                 if (fixedLanguage == null && !expectedCodes.isEmpty() && !first.text.isEmpty()) {
                     String heard = shortCode(first.languageCode);
+                    if (expectedCodes.contains(heard)) {
+                        foreignStreak = 0;
+                    } else {
+                        foreignStreak = heard.equals(foreignHeard) ? foreignStreak + 1 : 1;
+                        foreignHeard = heard;
+                    }
                     if (!expectedCodes.contains(heard)) {
                         if (expectedCodes.contains("ms") && (heard.equals("id") || heard.equals("jw") || heard.equals("su"))) {
                             // Indonesian/Javanese/Sundanese guess for Malay: same words, just relabel
                             first = new OnlineEngine.Transcript(first.text, "ms", first.unclear);
+                        } else if (foreignStreak >= 2 || OnlineEngine.speechRequestsLastMinute() >= 16) {
+                            // really that language (or too close to Groq's 20-a-minute limit to listen twice): keep what Whisper heard
                         } else {
                             String retry = first.text.matches("(?s).*[\\u0600-\\u06FF].*") && expectedCodes.contains("ar") ? "ar" : expectedCodes.get(0);
                             if (retry.equals("ar") && expectedCodes.size() > 1 && !first.text.matches("(?s).*[\\u0600-\\u06FF].*")) retry = expectedCodes.get(1);

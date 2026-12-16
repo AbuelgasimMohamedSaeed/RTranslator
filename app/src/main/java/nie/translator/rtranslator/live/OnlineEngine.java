@@ -48,10 +48,26 @@ public class OnlineEngine {
 
     public static class OnlineException extends Exception {
         public final int httpCode;
+        long retryAfterMs = 0;    // 429: how long Groq asked us to wait
+        boolean dailyLimit;       // 429: the free limit for the whole day is used up (not just this minute)
         OnlineException(String message, int httpCode) {
             super(message);
             this.httpCode = httpCode;
         }
+    }
+
+    // Groq's free plan takes 20 speech requests a minute. Count them, so we never waste one on a re-listen near the limit.
+    private static final java.util.ArrayDeque<Long> speechRequests = new java.util.ArrayDeque<>();
+
+    private static synchronized void countSpeechRequest() {
+        speechRequests.addLast(System.currentTimeMillis());
+    }
+
+    /** Speech requests sent in the last minute. */
+    public static synchronized int speechRequestsLastMinute() {
+        long cutoff = System.currentTimeMillis() - 60_000;
+        while (!speechRequests.isEmpty() && speechRequests.peekFirst() < cutoff) speechRequests.removeFirst();
+        return speechRequests.size();
     }
 
     // ---------------------------------------------------------------- settings
@@ -99,8 +115,10 @@ public class OnlineEngine {
     public static void backOff(Exception e) {
         long ms = 45_000;
         if (e instanceof OnlineException) {
-            int code = ((OnlineException) e).httpCode;
-            if (code == 429) ms = 60_000;
+            OnlineException oe = (OnlineException) e;
+            int code = oe.httpCode;
+            if (code == 429 && oe.dailyLimit) ms = 30 * 60_000;   // nothing to gain by asking again soon
+            else if (code == 429) ms = Math.max(5_000, Math.min(60_000, oe.retryAfterMs > 0 ? oe.retryAfterMs : 20_000));   // only as long as Groq asks
             else if (code == 401 || code == 403) ms = 10 * 60_000;
         }
         offlineUntil = System.currentTimeMillis() + ms;
@@ -162,6 +180,7 @@ public class OnlineEngine {
         body.write(wav);
         body.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
 
+        countSpeechRequest();
         try (OutputStream out = con.getOutputStream()) {
             body.writeTo(out);
         }
@@ -505,8 +524,19 @@ public class OnlineEngine {
         }
         String body = buf.toString("UTF-8");
         if (code >= 400) {
-            String reason = code == 401 ? "key rejected" : code == 429 ? "free limit reached, wait a minute" : "error " + code;
-            throw new OnlineException(reason, code);
+            String lower = body.toLowerCase(java.util.Locale.ROOT);
+            boolean daily = code == 429 && (lower.contains("per day") || lower.contains("(rpd)") || lower.contains("(asd)"));
+            String reason = code == 401 ? "key rejected — paste your Groq key again in Setup"
+                    : daily ? "Groq's free limit for today is used up"
+                    : code == 429 ? "too many requests this minute, back in a few seconds"
+                    : "error " + code;
+            OnlineException e = new OnlineException(reason, code);
+            e.dailyLimit = daily;
+            try {
+                String ra = con.getHeaderField("retry-after");
+                if (ra != null) e.retryAfterMs = (long) (Double.parseDouble(ra.trim()) * 1000);
+            } catch (Exception ignored) {}
+            throw e;
         }
         return body;
     }
