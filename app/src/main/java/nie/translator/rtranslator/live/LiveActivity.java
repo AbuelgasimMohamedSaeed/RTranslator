@@ -171,12 +171,18 @@ public class LiveActivity extends AppCompatActivity {
     }
     private final ArrayDeque<Piece> waitingPieces = new ArrayDeque<>();
     private Piece pieceInWhisper = null;
+    // Groq's per-minute limit: instead of dropping to offline, wait a few seconds and send the waiting pieces together
+    private long speechPauseUntil = 0;
+    private static int learnedSpeechLimit = 0;   // requests a minute Groq allowed before saying "too many" (0 = not hit yet)
+    private static final int MAX_MERGED_SAMPLES = 16000 * 25;   // up to 25 s of speech in one request
+    private final Runnable sendNextLater = this::sendNextPiece;
     private final ArrayDeque<Line> translationQueue = new ArrayDeque<>();
     private boolean translating = false;
     private final ArrayList<Line> lines = new ArrayList<>();
     private final StringBuilder originalText = new StringBuilder();
     private String lastOriginal = "";
     private File sessionFile;
+    private AthanFixer athan = new AthanFixer();   // fixes the athan's fixed words (Whisper wrote "أشهد أن محمد ربنا")
     // Whisper keeps hearing the same language you didn't choose (e.g. a video in another language): after 2 in a row,
     // believe it instead of forcing your languages (forcing turned Swahili into fake English, and cost a 2nd request)
     private volatile String foreignHeard = "";
@@ -299,6 +305,7 @@ public class LiveActivity extends AppCompatActivity {
         pauseButton.setOnClickListener(v -> togglePause());
         sessionsButton.setOnClickListener(v -> startActivity(new Intent(this, HistoryActivity.class)));
         ReferenceIndex.preload(getApplicationContext());   // Quran and hadith, for the spelling check
+        QuranSnap.preload(getApplicationContext());        // Quran, for verses Whisper heard badly
         originalBar.setOnClickListener(v -> toggleOriginal());
         // tap the status line to re-check the connection now (online/offline)
         statusText.setOnClickListener(v -> refreshConnection());
@@ -482,9 +489,11 @@ public class LiveActivity extends AppCompatActivity {
         originalPreview.setText("");
         lastOriginal = "";
         waitingPieces.clear();
+        main.removeCallbacks(sendNextLater);
         pieceInWhisper = null;
         translationQueue.clear();   // an old translation still running finishes on its own and is ignored
         sessionNumber++;
+        athan = new AthanFixer();
         foreignHeard = "";
         foreignStreak = 0;
         lagText.setText("");
@@ -732,6 +741,7 @@ public class LiveActivity extends AppCompatActivity {
             recognizer.removeMultiCallback(multiListener);
         }
         waitingPieces.clear();
+        main.removeCallbacks(sendNextLater);
         pieceInWhisper = null;
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         startButton.setText("Start");
@@ -844,7 +854,7 @@ public class LiveActivity extends AppCompatActivity {
             main.post(() -> {
                 if (!listening || paused) return;
                 waitingPieces.addLast(new Piece(data, capturedAt, langs));
-                if (waitingPieces.size() > MAX_WAITING_FOR_WHISPER) skipAheadWhisper();
+                if (tooFarBehind()) skipAheadWhisper();
                 updateBacklog();
                 sendNextPiece();
             });
@@ -895,7 +905,16 @@ public class LiveActivity extends AppCompatActivity {
 
     private void sendNextPiece() {
         if (pieceInWhisper != null || waitingPieces.isEmpty() || recognizer == null) return;
-        final Piece p = waitingPieces.pollFirst();
+        if (OnlineEngine.usable(this)) {
+            long wait = speechPauseUntil - System.currentTimeMillis();
+            boolean atLimit = learnedSpeechLimit > 0 && OnlineEngine.speechRequestsLastMinute() >= learnedSpeechLimit;
+            if (wait > 0 || atLimit) {
+                main.removeCallbacks(sendNextLater);
+                main.postDelayed(sendNextLater, wait > 0 ? Math.min(wait, 20_000) : 2_000);
+                return;
+            }
+        }
+        final Piece p = OnlineEngine.usable(this) ? mergeWaiting(waitingPieces.pollFirst()) : waitingPieces.pollFirst();
         pieceInWhisper = p;
         // Friends mode: guess the speaker from the voice pitch, off the main thread, before Whisper runs
         if (speakerLabelsOn() && !OnlineEngine.usable(this)) runInBackground(speechWorker, () -> p.speaker = speakers.assign(p.audio));
@@ -907,6 +926,28 @@ public class LiveActivity extends AppCompatActivity {
             return;
         }
         recognizeOffline(p);
+    }
+
+    /** Joins the pieces waiting behind this one into one request (not with speaker labels: voices would mix). */
+    private Piece mergeWaiting(Piece p) {
+        if (speakerLabelsOn() || waitingPieces.isEmpty()) return p;
+        ArrayList<Piece> take = new ArrayList<>();
+        int total = p.audio.length;
+        while (!waitingPieces.isEmpty()) {
+            Piece q = waitingPieces.peekFirst();
+            if (!(q.langs == p.langs || q.langs.equals(p.langs)) || total + q.audio.length > MAX_MERGED_SAMPLES) break;
+            take.add(waitingPieces.pollFirst());
+            total += q.audio.length;
+        }
+        if (take.isEmpty()) return p;
+        float[] all = new float[total];
+        System.arraycopy(p.audio, 0, all, 0, p.audio.length);
+        int at = p.audio.length;
+        for (Piece q : take) {
+            System.arraycopy(q.audio, 0, all, at, q.audio.length);
+            at += q.audio.length;
+        }
+        return new Piece(all, p.capturedAt, p.langs);
     }
 
     private void recognizeOffline(Piece p) {
@@ -1152,6 +1193,20 @@ public class LiveActivity extends AppCompatActivity {
                 main.post(() -> {
                     if (pieceInWhisper != p || !listening) return;
                     Log.e(TAG, "online speech failed: " + e.getMessage());
+                    if (e instanceof OnlineEngine.OnlineException && ((OnlineEngine.OnlineException) e).httpCode == 429
+                            && !((OnlineEngine.OnlineException) e).dailyLimit) {
+                        // too many this minute: keep this piece, wait as long as Groq asks, then send it with what came meanwhile
+                        int used = OnlineEngine.speechRequestsLastMinute();
+                        learnedSpeechLimit = Math.max(2, used - 1);
+                        long ra = ((OnlineEngine.OnlineException) e).retryAfterMs;
+                        speechPauseUntil = System.currentTimeMillis() + Math.max(2_000, Math.min(20_000, ra > 0 ? ra : 4_000));
+                        main.removeCallbacks(whisperWatchdog);
+                        pieceInWhisper = null;
+                        waitingPieces.addFirst(p);
+                        setStatus("Groq is busy — catching up in a few seconds, nothing is lost", Ui.MUTED);
+                        sendNextPiece();
+                        return;
+                    }
                     OnlineEngine.backOff(e);
                     if (speakerLabelsOn()) runInBackground(speechWorker, () -> p.speaker = speakers.assign(p.audio));
                     setStatus("Online failed (" + e.getMessage() + ") — using offline", 0xFFE0A100);
@@ -1232,6 +1287,14 @@ public class LiveActivity extends AppCompatActivity {
         int dash = code.indexOf('-');
         if (dash < 0) dash = code.indexOf('_');
         return (dash > 0 ? code.substring(0, dash) : code).toLowerCase(Locale.ROOT);
+    }
+
+    /** Offline: more than 3 pieces waiting. Online: waiting pieces are sent together, so only past ~50 s of speech. */
+    private boolean tooFarBehind() {
+        if (!OnlineEngine.usable(this)) return waitingPieces.size() > MAX_WAITING_FOR_WHISPER;
+        long samples = 0;
+        for (Piece q : waitingPieces) samples += q.audio.length;
+        return samples > 2L * MAX_MERGED_SAMPLES;
     }
 
     /** Too far behind: drop the older waiting pieces and keep only the newest, so we jump back to "now". */
@@ -1325,7 +1388,17 @@ public class LiveActivity extends AppCompatActivity {
         if (!listening || text == null) return;
         text = text.trim();
         if (isJunk(text)) return;
-        if (text.equalsIgnoreCase(lastOriginal) && text.length() < 40) return;   // Whisper repeating itself
+        if ("ar".equals(shortCode(language.getCode()))) {
+            text = athan.fix(text, System.currentTimeMillis());
+            if (text == null) return;   // a broken tail or a word invented in the muezzin's pause
+        }
+        boolean athanPhrase = athan.snapped && "ar".equals(shortCode(language.getCode()));
+        boolean quranFixed = false;
+        if (!athanPhrase && "ar".equals(shortCode(language.getCode()))) {
+            String verse = QuranSnap.snap(text);   // recited Quran heard badly: show the verse's own words
+            if (verse != null) { text = verse; quranFixed = true; }
+        }
+        if (!athanPhrase && text.equalsIgnoreCase(lastOriginal) && text.length() < 40) return;   // Whisper repeating itself
         lastOriginal = text;
 
         Line line = new Line(text, language, capturedAt);
@@ -1335,7 +1408,7 @@ public class LiveActivity extends AppCompatActivity {
         addOriginal(line);
 
         boolean sameAsOutput = !preset.translate || (target != null && language.equalsLanguage(target));
-        if (sameAsOutput && OnlineEngine.chatUsable(this) && !ReferenceIndex.match(text).isEmpty()) {
+        if (sameAsOutput && !quranFixed && OnlineEngine.chatUsable(this) && !ReferenceIndex.match(text).isEmpty()) {
             line.spellCheck = true;   // Arabic recitation that strongly matches the Quran/hadith: fix spelling only
         }
         if (sameAsOutput && !line.spellCheck) {
