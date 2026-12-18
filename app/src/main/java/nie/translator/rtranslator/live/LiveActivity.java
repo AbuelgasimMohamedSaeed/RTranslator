@@ -963,7 +963,7 @@ public class LiveActivity extends AppCompatActivity {
         if (OnlineEngine.getKey(this).isEmpty()) {
             setConn(CONN_OFF, "Offline · tap");
         } else if (OnlineEngine.usable(this)) {
-            setConn(CONN_ON, "Online");
+            setConn(CONN_ON, OnlineEngine.usingSpeechBackup() ? "Online · backup" : "Online");
         } else {
             setConn(CONN_OFF, OnlineEngine.isEnabled(this) ? "Offline · tap" : "Offline");
         }
@@ -972,13 +972,13 @@ public class LiveActivity extends AppCompatActivity {
     /** Re-checks internet and the Groq key right now and shows Online or Offline. */
     private void refreshConnection() {
         if (OnlineEngine.getKey(this).isEmpty()) {
-            setConn(CONN_OFF, "Offline · tap");
             setStatus("No Groq key yet — press Start to add it for high accuracy", Ui.MUTED);
+            setConn(CONN_OFF, "Offline · tap");
             return;
         }
         if (!OnlineEngine.isEnabled(this)) {
-            setConn(CONN_OFF, "Offline");
             setStatus("Online mode is switched off in Setup", Ui.MUTED);
+            setConn(CONN_OFF, "Offline");
             return;
         }
         setConn(CONN_CHECKING, "Connecting…");
@@ -989,11 +989,11 @@ public class LiveActivity extends AppCompatActivity {
             final String error = net ? OnlineEngine.testKey(key) : "no internet";
             main.post(() -> {
                 if (error == null) {
-                    setConn(CONN_ON, "Online");
                     setStatus(listening ? listeningLabel() : "Ready", Ui.GOOD);
+                    quickConnectionState();
                 } else {
-                    setConn(CONN_OFF, "Offline · tap");
                     setStatus("Offline — " + error + ". Using the models in the phone.", Ui.WARN);
+                    setConn(CONN_OFF, "Offline · tap");
                 }
                 refreshTopBar();
             });
@@ -2153,6 +2153,7 @@ public class LiveActivity extends AppCompatActivity {
     }
 
     private void setStatus(String text, int color) {
+        if (connBox != null) quickConnectionState();   // the light always tells the truth (it said "Online" while offline)
         // routine states live in the light at the top; this line only shows when something needs attention
         boolean routine = text == null || text.isEmpty() || text.equals("Ready") || text.startsWith("Listening");
         if (routine && temporary()) {   // a quiet reminder, so a khutbah is never lost by surprise
