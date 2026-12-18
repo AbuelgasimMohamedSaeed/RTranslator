@@ -1,0 +1,34 @@
+# TOPIC: English phrases common in Islamic talks and lectures (English → Arabic)
+# Format: words as heard (several separated by commas) | the exact Arabic to use
+# Lines starting with # are notes.
+
+peace be upon him, PBUH, sallallahu alayhi wa sallam | صلى الله عليه وسلم
+may Allah be pleased with him, radiallahu anhu | رضي الله عنه
+may Allah have mercy on him, rahimahullah | رحمه الله
+glory be to Allah, subhanallah | سبحان الله
+all praise is due to Allah, alhamdulillah | الحمد لله
+God willing, inshallah, in sha Allah | إن شاء الله
+may Allah reward you, jazakallah, jazakallahu khair | جزاك الله خيرًا
+brothers and sisters, dear brothers and sisters | أيها الإخوة والأخوات
+the Day of Judgement, Judgement Day, the Last Day | يوم القيامة
+the Hereafter, the afterlife | الآخرة
+Paradise, Jannah | الجنة
+Hellfire, Jahannam | النار
+the Companions, the Sahaba | الصحابة
+the Prophet | النبي ﷺ
+the Messenger | الرسول ﷺ
+the Ummah, the Muslim community | الأمة الإسلامية
+obligatory prayer, the five daily prayers | الصلوات المفروضة
+supplication, making dua | الدعاء
+remembrance of Allah, dhikr | ذكر الله
+good deeds | الأعمال الصالحة
+the Sunnah of the Prophet | سنة النبي ﷺ
+the Quran says, Allah says in the Quran | قال الله تعالى في القرآن
+the Prophet said | قال النبي ﷺ
+in other words | بعبارة أخرى
+for example | على سبيل المثال
+first of all, firstly | أولًا
+last but not least, finally | وأخيرًا
+at the end of the day | في نهاية المطاف
+give up | يستسلم
+make sure | يتأكد

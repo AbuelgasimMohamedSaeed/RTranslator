@@ -353,6 +353,12 @@ public class OnlineEngine {
      */
     public static String translate(Context c, String text, String sourceLanguage, String targetLanguage,
                                    String context, boolean khutbah, String glossary, String references) throws Exception {
+        return translate(c, text, sourceLanguage, targetLanguage, context, khutbah, glossary, references, "");
+    }
+
+    /** rules: short grammar notes for the source language (assets/rules/), so the translation reads naturally. */
+    public static String translate(Context c, String text, String sourceLanguage, String targetLanguage,
+                                   String context, boolean khutbah, String glossary, String references, String rules) throws Exception {
         String system = "You translate live speech into " + targetLanguage + ", one short piece at a time, for subtitles. "
                 + "Output ONLY the " + targetLanguage + " translation of the new piece: no notes, no quotes, no explanations. "
                 + "The piece may be cut in the middle of a sentence; translate what is there naturally. "
@@ -364,6 +370,9 @@ public class OnlineEngine {
                 + " Translate ONLY what was actually said: never add words, never complete a verse, hadith or du'a that was only partly said.";
         if (khutbah) {
             system += " This is an Islamic Friday sermon (khutbah).";
+        }
+        if (rules != null && !rules.isEmpty()) {
+            system += "\n\n" + rules;
         }
         if (glossary != null && !glossary.isEmpty()) {
             system += "\n\nCheat sheet — lines that match this speech (format: words heard | correct translation). Use these exact terms and wordings when they fit; the translation side is Arabic, so for other target languages use it as the meaning:\n" + glossary;

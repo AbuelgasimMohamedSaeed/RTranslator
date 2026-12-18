@@ -41,7 +41,7 @@ public class CheatSheet {
     private static final String ASSET_DIR = "cheatsheet/";
     private static final String REMOTE = "https://raw.githubusercontent.com/AbuelgasimMohamedSaeed/RTranslator/live-translator/app/src/main/assets/cheatsheet/";
     public static final String MY_WORDS = "my_words.txt";
-    private static final int MAX_MATCHES = 30;   // keeps each request small and fast
+    private static final int MAX_MATCHES = 12;   // keeps each request small and fast
 
     public static class Entry {
         final String topic;

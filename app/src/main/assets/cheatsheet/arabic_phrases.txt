@@ -1,0 +1,25 @@
+# TOPIC: Spoken (dialect) Arabic → its meaning in standard Arabic (Fusha)
+# Format: dialect words as heard (several separated by commas) | the standard Arabic meaning
+# Helps when the speaker uses Sudanese, Egyptian, Gulf or Levantine words.
+# Lines starting with # are notes.
+
+داير, دايرة, عايز, عايزة, بدي, ابغى | أريد
+شنو, ايش, شو | ماذا
+ليه, ليش, لشنو | لماذا
+وين, فين | أين
+متين, امتى, ايمتى | متى
+كيفن, ازاي, كيفك, ازيك | كيف
+هسي, هسه, دلوقتي, الحين, هلق | الآن
+ما في, مافي, مافيش | لا يوجد
+كويس, منيح | جيد
+كتير, واجد | كثيرًا
+شوية, شويه, شوي | قليلًا
+بكرة, بكره, باكر | غدًا
+امبارح, امس | أمس
+عشان, علشان, عشانك | لأنّ
+خلاص | انتهى الأمر
+يلا, يالله, هيا | هيا بنا
+ياخ, يا زول, يا زلمة | يا صديقي
+اتكلم, بتكلم, حكي | يتكلم
+شغل, شغلة | عمل
+فلوس, قروش | مال

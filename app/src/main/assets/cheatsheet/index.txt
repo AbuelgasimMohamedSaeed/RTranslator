@@ -5,3 +5,6 @@ khutbah_phrases.txt
 quran.txt
 hadith.txt
 lecture_terms.txt
+malay_phrases.txt
+english_phrases.txt
+arabic_phrases.txt

@@ -89,6 +89,13 @@ public class LiveActivity extends AppCompatActivity {
             "thanks for watching", "thank you for watching", "please subscribe", "sila langgan",
             "subtitles by", "subtitle by", "amara.org", "اشتركوا في القناة", "ترجمة نانسي", "شكرا للمشاهدة"
     };
+    // a line that is ONLY one of these is Whisper inventing an ending in a pause (it learned it from videos)
+    private static final String[] JUNK_ALONE = {
+            "thank you", "thanks", "thank you very much", "thank you so much", "thank you all", "thanks everyone",
+            "bye", "bye bye", "byebye", "goodbye", "you",
+            "شكرا", "شكرا لكم", "شكرا لك", "شكرا جزيلا", "شكرا جزيلا لكم", "مع السلامة",
+            "terima kasih", "terima kasih banyak", "terima kasih semua", "sekian terima kasih"
+    };
 
     /**
      * Types of session. Each one remembers its own languages.
@@ -1474,9 +1481,10 @@ public class LiveActivity extends AppCompatActivity {
         final String source = englishName(line.language);
         final String targetName = englishName(target);
         final boolean khutbah = preset == Preset.KHUTBAH;
+        final String rules = languageRules(line.language);
         runInBackground(translateWorker, () -> {
             try {
-                final String out = OnlineEngine.translate(this, line.original, source, targetName, context, khutbah, glossary, references);
+                final String out = OnlineEngine.translate(this, line.original, source, targetName, context, khutbah, glossary, references, rules);
                 main.post(() -> {
                     translating = false;
                     line.translation = out;
@@ -1492,6 +1500,13 @@ public class LiveActivity extends AppCompatActivity {
                 });
             }
         });
+    }
+
+    /** Short grammar notes for the language being translated (assets/rules/): Malay, English and Arabic for now. */
+    private String languageRules(CustomLocale language) {
+        String code = language == null ? "" : shortCode(language.getCode());
+        String file = code.equals("ms") ? "malay" : code.equals("en") ? "english" : code.equals("ar") ? "arabic" : "";
+        return file.isEmpty() ? "" : asset("rules/" + file + ".txt");
     }
 
     private final java.util.HashMap<String, String> assetCache = new java.util.HashMap<>();
@@ -2178,6 +2193,8 @@ public class LiveActivity extends AppCompatActivity {
         if (t.length() >= 1 && (t.charAt(0) == '[' || t.charAt(0) == '(' || t.charAt(0) == '♪')) return true;   // [music], (applause)
         String lower = t.toLowerCase(Locale.ROOT);
         for (String j : JUNK) if (lower.contains(j)) return true;
+        String bare = lower.replaceAll("[\\p{M}\\p{P}\\p{S}]", "").replaceAll("\\s+", " ").trim();
+        for (String j : JUNK_ALONE) if (bare.equals(j)) return true;
         return false;
     }
 

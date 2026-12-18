@@ -1,0 +1,5 @@
+Arabic for translating (follow these):
+- The speaker may use a dialect (Sudanese, Egyptian, Gulf, Levantine): translate the meaning, not the dialect word.
+- Keep Quran and hadith quotes as quotes, translated faithfully; never add to them.
+- Formulas: صلى الله عليه وسلم = peace be upon him (English) / SAW (Malay); سبحانه وتعالى = SWT (Malay); إن شاء الله = God willing / insya-Allah.
+- Dual (مسلمان، المؤمنَين) means two; broken plurals are plural.

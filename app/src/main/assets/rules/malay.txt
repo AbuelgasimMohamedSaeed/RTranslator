@@ -1,0 +1,8 @@
+Malay grammar for translating (follow these):
+- No tense endings: sudah/telah = past, sedang = now, akan = future; otherwise take the tense from context.
+- Doubled words (buku-buku, umat-umat) = plural or many kinds. -lah, -kah, pun only add emphasis or a question: no extra word.
+- kita = we including the listeners; kami = we without them. "marilah kita" = a call to act together: فلْنـ / هيّا بنا (in a khutbah: the imperative, e.g. اتقوا الله).
+- Noun comes before its adjective (rumah besar = بيت كبير); yang = الذي/التي/الذين.
+- di- = passive; ter- = most (terbaik = الأفضل) or by accident; -kan/memper- = cause to.
+- Arabic words used in Malay (iman, taqwa, ibadah, solat, rezeki, ilmu, akhirat, berkat, nikmat) → the original Arabic word.
+- SAW = صلى الله عليه وسلم, SWT = سبحانه وتعالى, RA = رضي الله عنه, AS = عليه السلام. Keep Malaysian names (JAKIM, states, people) as they sound, in Arabic letters.

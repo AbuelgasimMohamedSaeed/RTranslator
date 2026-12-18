@@ -1,0 +1,54 @@
+# TOPIC: Malay phrases common in khutbah, lectures and daily talk (Malay → Arabic)
+# Format: words as heard (several separated by commas) | the exact Arabic to use
+# Lines starting with # are notes.
+
+saya berpesan kepada diri saya dan sidang Jumaat sekalian, saya menyeru diri saya | أوصيكم ونفسي
+marilah kita sama-sama, marilah kita bersama-sama | فلنحرص جميعًا
+meningkatkan ketakwaan, menambahkan ketakwaan | زيادة تقوى الله
+mudah-mudahan, semoga Allah | نسأل الله أن
+insya-Allah, insyaallah, dengan izin Allah | إن شاء الله
+firman Allah SWT, firman Allah | قال الله تعالى
+sabda Rasulullah SAW, sabda Nabi, sabda baginda | قال رسول الله ﷺ
+yang bermaksud, maksudnya | ومعناه
+baginda | النبي ﷺ
+sesungguhnya | إنّ
+oleh itu, oleh yang demikian, justeru | لذلك
+sebagai contoh, contohnya | على سبيل المثال
+pertama, kedua, ketiga | أولًا، ثانيًا، ثالثًا
+akhir kata, sebagai penutup | وختامًا
+kaum muslimin, umat Islam sekalian | أيها المسلمون
+tuan-tuan, saudara-saudara, saudara saudari | أيها الإخوة والأخوات
+hadirin yang dihormati | أيها الحضور الكرام
+ibu bapa dan keluarga | الوالدان والأسرة
+anak yatim | الأيتام
+fakir miskin, golongan fakir dan miskin | الفقراء والمساكين
+asnaf, golongan asnaf | مستحقو الزكاة
+zakat fitrah | زكاة الفطر
+zakat harta | زكاة المال
+amil zakat, amil | العاملون على الزكاة
+wakaf | الوقف
+infak | الإنفاق في سبيل الله
+jiran tetangga, jiran | الجيران
+ukhuwah, persaudaraan | الأخوّة
+perpaduan, bersatu padu | الوحدة والتآلف
+negara, tanah air | الوطن
+kerajaan | الحكومة
+rakyat | الشعب
+pemimpin | ولاة الأمر
+Yang di-Pertuan Agong | جلالة الملك
+Duli Yang Maha Mulia | صاحب الجلالة
+tawakal, bertawakal | التوكل على الله
+berkat, keberkatan | البركة
+rahmat Allah | رحمة الله
+kasih sayang | الرحمة والمودة
+hari raya, Aidilfitri | عيد الفطر
+Aidiladha, hari raya haji | عيد الأضحى
+korban, ibadah korban | الأضحية
+bulan Ramadan | شهر رمضان
+solat sunat | صلاة النافلة
+solat fardu | الصلاة المفروضة
+menutup aurat, aurat | ستر العورة
+tanggungjawab | المسؤولية
+kejayaan dunia dan akhirat | الفلاح في الدنيا والآخرة
+dosa dan maksiat | الذنوب والمعاصي
+ringgit, RM | رينغيت
