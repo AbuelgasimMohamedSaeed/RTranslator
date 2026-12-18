@@ -182,7 +182,61 @@ public class OnlineEngine {
     // ---------------------------------------------------------------- speech → text
 
     /** Transcribes 16 kHz mono audio. Language is detected automatically. Call from a background thread. */
+    // Each Groq model has its own daily limit. When the best one is used up for the day, switch to the next best
+    // (still far better than the offline model on the phone) for 12 hours instead of going offline.
+    public static final String SPEECH_BACKUP = "whisper-large-v3-turbo";
+    public static final String CHAT_BACKUP = "openai/gpt-oss-20b";
+    private static volatile long speechBackupUntil = 0, chatBackupUntil = 0;
+
+    static String speechModel() {
+        return System.currentTimeMillis() < speechBackupUntil ? SPEECH_BACKUP : SPEECH_MODEL;
+    }
+
+    static String chatModel() {
+        return System.currentTimeMillis() < chatBackupUntil ? CHAT_BACKUP : TRANSLATE_MODEL;
+    }
+
+    /** True while the backup speech model is in use (shown on screen so you know why it's less exact). */
+    public static boolean usingSpeechBackup() {
+        return System.currentTimeMillis() < speechBackupUntil;
+    }
+
+    /** Sends a chat request; if the main model's daily limit is used up, sends it again with the backup model. */
+    private static JSONObject postChat(Context c, JSONObject req, int readTimeout) throws Exception {
+        try {
+            return new JSONObject(postChatOnce(c, req, readTimeout));
+        } catch (OnlineException e) {
+            if (!e.dailyLimit || !TRANSLATE_MODEL.equals(req.optString("model"))) throw e;
+            chatBackupUntil = System.currentTimeMillis() + 12 * 3600_000L;
+            req.put("model", CHAT_BACKUP);
+            return new JSONObject(postChatOnce(c, req, readTimeout));
+        }
+    }
+
+    private static String postChatOnce(Context c, JSONObject req, int readTimeout) throws Exception {
+        HttpURLConnection con = open("chat/completions", getKey(c));
+        if (readTimeout > 0) con.setReadTimeout(readTimeout);
+        con.setRequestMethod("POST");
+        con.setDoOutput(true);
+        con.setRequestProperty("Content-Type", "application/json");
+        try (OutputStream out = con.getOutputStream()) {
+            out.write(req.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        return read(con);
+    }
+
     public static Transcript transcribe(Context c, float[] audio, String prompt, String language) throws Exception {
+        String model = speechModel();
+        try {
+            return transcribe(c, audio, prompt, language, model);
+        } catch (OnlineException e) {
+            if (!e.dailyLimit || !SPEECH_MODEL.equals(model)) throw e;
+            speechBackupUntil = System.currentTimeMillis() + 12 * 3600_000L;
+            return transcribe(c, audio, prompt, language, SPEECH_BACKUP);
+        }
+    }
+
+    private static Transcript transcribe(Context c, float[] audio, String prompt, String language, String model) throws Exception {
         byte[] wav = toWav(boostQuiet(audio), 16000);
         String boundary = "----LiveTranslator" + System.nanoTime();
         HttpURLConnection con = open("audio/transcriptions", getKey(c));
@@ -191,7 +245,7 @@ public class OnlineEngine {
         con.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
 
         ByteArrayOutputStream body = new ByteArrayOutputStream();
-        field(body, boundary, "model", SPEECH_MODEL);
+        field(body, boundary, "model", model);
         field(body, boundary, "response_format", "verbose_json");
         field(body, boundary, "temperature", "0");
         if (prompt != null && !prompt.isEmpty()) field(body, boundary, "prompt", prompt);
@@ -322,7 +376,7 @@ public class OnlineEngine {
                 + "New piece (" + sourceLanguage + "):\n" + text;
 
         JSONObject req = new JSONObject();
-        req.put("model", TRANSLATE_MODEL);
+        req.put("model", chatModel());
         req.put("temperature", 0.2);
         req.put("max_completion_tokens", 600);
         req.put("reasoning_effort", "low");
@@ -331,14 +385,7 @@ public class OnlineEngine {
         messages.put(new JSONObject().put("role", "user").put("content", user));
         req.put("messages", messages);
 
-        HttpURLConnection con = open("chat/completions", getKey(c));
-        con.setRequestMethod("POST");
-        con.setDoOutput(true);
-        con.setRequestProperty("Content-Type", "application/json");
-        try (OutputStream out = con.getOutputStream()) {
-            out.write(req.toString().getBytes(StandardCharsets.UTF_8));
-        }
-        JSONObject json = new JSONObject(read(con));
+        JSONObject json = postChat(c, req, 0);
         String out = json.getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "").trim();
         if (out.isEmpty()) throw new OnlineException("empty translation", 200);
         return out;
@@ -353,7 +400,7 @@ public class OnlineEngine {
     /** One chat request. Waits and retries when the free per-minute limit is hit. Background thread only. */
     static String chat(Context c, String system, String user, int maxTokens, Progress progress) throws Exception {
         JSONObject req = new JSONObject();
-        req.put("model", TRANSLATE_MODEL);
+        req.put("model", chatModel());
         req.put("temperature", 0.2);
         req.put("max_completion_tokens", maxTokens);
         req.put("reasoning_effort", "medium");
@@ -363,15 +410,7 @@ public class OnlineEngine {
         req.put("messages", messages);
         for (int attempt = 0; ; attempt++) {
             try {
-                HttpURLConnection con = open("chat/completions", getKey(c));
-                con.setReadTimeout(90000);   // a long summary can take a while
-                con.setRequestMethod("POST");
-                con.setDoOutput(true);
-                con.setRequestProperty("Content-Type", "application/json");
-                try (OutputStream out = con.getOutputStream()) {
-                    out.write(req.toString().getBytes(StandardCharsets.UTF_8));
-                }
-                JSONObject json = new JSONObject(read(con));
+                JSONObject json = postChat(c, req, 90000);
                 String out = json.getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "").trim();
                 if (out.isEmpty()) throw new OnlineException("empty answer", 200);
                 return out;
@@ -498,7 +537,7 @@ public class OnlineEngine {
                 + "or reorder words, never complete the verse or hadith. If unsure, return the heard text unchanged. Output only the corrected text.\n\n"
                 + "Reference:\n" + references;
         JSONObject req = new JSONObject();
-        req.put("model", TRANSLATE_MODEL);
+        req.put("model", chatModel());
         req.put("temperature", 0);
         req.put("max_completion_tokens", 400);
         req.put("reasoning_effort", "low");
@@ -506,14 +545,7 @@ public class OnlineEngine {
         messages.put(new JSONObject().put("role", "system").put("content", system));
         messages.put(new JSONObject().put("role", "user").put("content", heard));
         req.put("messages", messages);
-        HttpURLConnection con = open("chat/completions", getKey(c));
-        con.setRequestMethod("POST");
-        con.setDoOutput(true);
-        con.setRequestProperty("Content-Type", "application/json");
-        try (OutputStream out = con.getOutputStream()) {
-            out.write(req.toString().getBytes(StandardCharsets.UTF_8));
-        }
-        JSONObject json = new JSONObject(read(con));
+        JSONObject json = postChat(c, req, 0);
         String out = json.getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content", "").trim();
         // safety net: if the answer has noticeably more words than what was heard, something was added — keep what was heard
         int heardWords = heard.trim().split("\\s+").length;
